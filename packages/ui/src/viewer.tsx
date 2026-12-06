@@ -201,7 +201,7 @@ function ImagePane({ bytes, mime, alt, scanning, onEdit }: { bytes: Uint8Array; 
         <IconButton icon={Scan} label="Actual size" pressed={zoom === 1} onClick={() => setZoom(1)} />
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2 text-sm">
           <ImageExport source={() => decode(bytes, mime)} />
-          <button type="button" onClick={onEdit} className={pillClass}><Pencil aria-hidden className="size-4" /> Edit</button>
+          <button type="button" onClick={onEdit} aria-label="Edit" title="Edit" className={pillClass}><Pencil aria-hidden className="size-4" /> <span className="max-sm:hidden">Edit</span></button>
         </span>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">

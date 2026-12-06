@@ -806,15 +806,18 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
         )}
       </div>
 
+      {/* One row on a phone too: Cancel and the dropdowns go to icons, Copy & close and Save to Clipply to one word. */}
       <footer className="flex flex-wrap items-center gap-2 border-t border-line p-3">
-        <button type="button" onClick={close} className={pill}><X aria-hidden className="size-4" /> Cancel</button>
+        <button type="button" onClick={close} aria-label="Cancel" title="Cancel" className={`${pill} max-sm:px-2.5`}>
+          <X aria-hidden className="size-4" /> <span className="max-sm:hidden">Cancel</span>
+        </button>
         {committed && <ImageExport source={async () => committed} />}
-        <span className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => void finish('copy')} disabled={!committed || !!busy} className={pill}>
-            <ClipboardCopy aria-hidden className="size-4" /> {busy === 'copy' ? 'Copying…' : 'Copy & close'}
+        <span className="ml-auto flex items-center gap-2">
+          <button type="button" onClick={() => void finish('copy')} disabled={!committed || !!busy} aria-label="Copy & close" className={`${pill} max-sm:px-2.5`}>
+            <ClipboardCopy aria-hidden className="size-4" /> {busy === 'copy' ? 'Copying…' : <><span className="sm:hidden">Copy</span><span className="max-sm:hidden">Copy & close</span></>}
           </button>
-          <button type="button" onClick={() => void finish('save')} disabled={!committed || !!busy} className={primaryPill}>
-            <Save aria-hidden className="size-4" /> {busy === 'save' ? 'Saving…' : 'Save to Clipply'}
+          <button type="button" onClick={() => void finish('save')} disabled={!committed || !!busy} aria-label="Save to Clipply" className={`${primaryPill} max-sm:px-3`}>
+            <Save aria-hidden className="size-4" /> {busy === 'save' ? 'Saving…' : <><span className="sm:hidden">Save</span><span className="max-sm:hidden">Save to Clipply</span></>}
           </button>
         </span>
       </footer>

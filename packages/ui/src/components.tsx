@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowUp, Check, CheckSquare, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, ExternalLink, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
+import { ArrowUp, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, ExternalLink, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 import { htmlToText } from '@clipply/sync-engine/html';
@@ -368,15 +368,23 @@ export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, d
   disabled?: boolean;
 }) {
   const options = (list: ReadonlyArray<{ value: string; label: string }>): ReactNode => list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>);
+  const shown = value === undefined ? placeholder : groups.flatMap((g) => g.options).find((o) => o.value === value)?.label;
+  // The pill shows the icon and the current choice; the real select lies invisibly on top, so the pill is as wide
+  // as its label (a select is as wide as its longest option) and phones show the icon alone.
   return (
-    <label className="flex min-w-0 items-center gap-1.5 rounded-full py-1 pr-1 pl-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent hover:text-ink">
+    <label
+      title={label}
+      className="relative flex min-w-0 shrink-0 items-center gap-1.5 rounded-full py-1.5 pr-2.5 pl-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent hover:text-ink has-[select:disabled]:opacity-50 max-sm:px-2.5"
+    >
       <Icon aria-hidden className="size-4 shrink-0" />
+      <span aria-hidden className="truncate text-ink max-sm:hidden">{shown}</span>
+      <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted max-sm:hidden" />
       <select
         aria-label={label}
         value={value ?? ''}
         disabled={disabled}
         onChange={(e) => onPick(e.target.value)}
-        className="min-w-0 cursor-pointer bg-transparent py-0.5 pr-1 text-ink focus:outline-none disabled:opacity-50"
+        className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-default"
       >
         {value === undefined && <option value="" disabled>{placeholder}</option>}
         {groups.map((g, i) => (g.label ? <optgroup key={g.label} label={g.label}>{options(g.options)}</optgroup> : <Fragment key={i}>{options(g.options)}</Fragment>))}
