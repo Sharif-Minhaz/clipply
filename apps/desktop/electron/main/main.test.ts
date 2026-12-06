@@ -380,6 +380,24 @@ describe('DesktopCore + IPC', () => {
     expect(JSON.stringify(records)).not.toContain('TOP SECRET');
   });
 
+  it('does not capture its own copy again when it comes back from the clipboard', async () => {
+    const { core, library, emit } = await setup();
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 1, 2, 3);
+    // Synced from a phone: hashed from RGBA pixels, which the desktop decode never reproduces.
+    const { id } = (await library.capture({ type: 'image', mime: 'image/png', data: png, pixels: Uint8Array.of(9, 9, 9, 9) }))!;
+    await core.copy(id);
+    await core.capture({ type: 'image', mime: 'image/png', data: png, pixels: png }, 'clipboard');
+    await core.copyText('joined text');
+    await core.capture({ type: 'text', text: 'joined text' }, 'clipboard');
+    expect(library.list()).toHaveLength(1);
+    // A different copy ends the wait, and later copies are captured as usual.
+    await core.copyText('again');
+    await core.capture({ type: 'text', text: 'something else' }, 'clipboard');
+    await core.capture({ type: 'text', text: 'again' }, 'clipboard');
+    emit({ type: 'image', mime: 'image/png', data: png, pixels: png });
+    await vi.waitFor(() => expect(library.list().map((v) => v.meta.kind).sort()).toEqual(['image', 'image', 'text', 'text']));
+  });
+
   it('pauses capture, opens only http(s) links and clears unpinned history', async () => {
     const { core, library, prov, opened, emit } = await setup();
     await library.capture({ type: 'text', text: 'https://example.com/x' });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { open, rm } from 'node:fs/promises';
 import { fromUtf8 } from '@clipply/crypto';
 import { kvRepo, type SqlDb } from '@clipply/database';
@@ -32,6 +33,19 @@ export interface CoreDeps {
 }
 
 const DAY = 86_400_000;
+/** How long our own clipboard write may take to come back as a clipboard change (GNOME's X mirror + one poll). */
+const OWN_WRITE_MS = 5_000;
+
+const digest = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
+const textKey = (text: string): string => `txt:${digest(text)}`;
+const imageKey = (pixels: Uint8Array): string => `img:${digest(pixels)}`;
+
+/** What a copy is recognised by when it comes back from the clipboard: its plain text, or an image's pixels. */
+function captureKey(input: CaptureInput): string | null {
+  if (input.type === 'image') return input.pixels ? imageKey(input.pixels) : null;
+  if (input.type === 'file' || input.text === undefined) return null;
+  return textKey(input.text);
+}
 
 /**
  * Main-process application logic behind IPC: capture routing, user actions and settings.
@@ -41,6 +55,8 @@ export class DesktopCore {
   private settingsValue: Settings | null = null;
   private retentionTimer: ReturnType<typeof setInterval> | null = null;
   private readonly listeners = new Set<() => void>();
+  /** Digest of what `copy`/`copyText` just put on the clipboard (never the content), so it is not captured again. */
+  private ownWrite: { key: string; at: number } | null = null;
 
   constructor(private readonly deps: CoreDeps) {
     deps.provider.onClipboardChanged((input) => void this.capture(input, 'clipboard'));
@@ -72,6 +88,7 @@ export class DesktopCore {
   /** Logs ids and kinds only, never content. */
   async capture(captured: CaptureInput, source: 'clipboard' | 'screenshot'): Promise<void> {
     if (!this.settings.monitoring) return;
+    if (source === 'clipboard' && this.isOwnWrite(captured)) return void this.deps.log.debug('skipped own copy');
     // Formatting is kept only when the user asked for it; HTML without a plain version has nothing else to keep.
     const input: CaptureInput =
       captured.type === 'html' && captured.text !== undefined && !this.settings.keepFormatting ? { type: 'text', text: captured.text } : captured;
@@ -116,18 +133,42 @@ export class DesktopCore {
     if (!view) throw new Error('item not found');
     const body = await this.deps.library.readBody(id);
     if (view.meta.kind === 'file') throw new Error('files cannot be put back on the clipboard; use Save instead');
-    if (view.meta.kind === 'image') await this.deps.writeClipboard({ png: body });
+    if (view.meta.kind === 'image') await this.writeOwn({ png: body });
     else if (view.meta.kind === 'html') {
       const html = fromUtf8(body);
-      await this.deps.writeClipboard({ text: htmlToText(html), html });
-    } else await this.deps.writeClipboard({ text: fromUtf8(body) });
-    await this.deps.provider.markCurrentAsSeen();
+      await this.writeOwn({ text: htmlToText(html), html });
+    } else await this.writeOwn({ text: fromUtf8(body) });
   }
 
   /** Plain text the user asked to copy (joined clips, recognized text); like `copy`, it is not re-captured. */
   async copyText(text: string): Promise<void> {
-    await this.deps.writeClipboard({ text });
+    await this.writeOwn({ text });
+  }
+
+  /**
+   * Writes to the clipboard and keeps the result from being captured as a new clip. markCurrentAsSeen
+   * alone is not enough: on GNOME Wayland it can run before the write reaches the X clipboard the
+   * helper reads, and an image copied back (re-encoded as PNG) can hash differently from its item
+   * (a phone hashes RGBA, the desktop BGRA), so it would land as a duplicate.
+   */
+  private async writeOwn(data: ClipboardWrite): Promise<void> {
+    const pixels = 'png' in data ? this.deps.decodeImage?.(data.png)?.pixels : undefined;
+    const key = 'png' in data ? (pixels ? imageKey(pixels) : null) : textKey(data.text);
+    this.ownWrite = key ? { key, at: this.now() } : null;
+    await this.deps.writeClipboard(data);
     await this.deps.provider.markCurrentAsSeen();
+  }
+
+  /** True for the first clipboard change after our own write when it is that write; any other change ends the wait. */
+  private isOwnWrite(input: CaptureInput): boolean {
+    const own = this.ownWrite;
+    if (!own || this.now() - own.at > OWN_WRITE_MS) return false;
+    this.ownWrite = null;
+    return captureKey(input) === own.key;
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
   }
 
   /** Preview for a link item; null when turned off in settings or the item is not a link. */

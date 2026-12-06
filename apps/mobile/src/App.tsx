@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ClipboardPaste, Clipboard, Images, Laptop, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, ClipList, ClipplyProvider, DevicesPanel, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
+import { AddClip, ClipList, ClipplyProvider, DevicesPanel, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -39,11 +39,12 @@ function Centered({ children }: { children: ReactNode }) {
 
 function Shell({ rt }: { rt: Runtime }) {
   const [tab, setTab] = useState<Tab>('clipboard');
+  const mainRef = useRef<HTMLElement>(null);
   return (
     <div className="relative isolate h-dvh bg-surface pt-[env(safe-area-inset-top)] text-ink">
       <PageBackdrop />
       {/* The list runs under the floating bar; the padding keeps its end reachable. */}
-      <main className="h-full overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+5.75rem)]">
+      <main ref={mainRef} className="h-full overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+5.75rem)]">
         {tab !== 'devices' && (
           <div className="px-4 pt-4 empty:hidden"><JoinRequestBanner account={rt.account} onReview={() => setTab('devices')} /></div>
         )}
@@ -53,6 +54,8 @@ function Shell({ rt }: { rt: Runtime }) {
         {tab === 'devices' && <div className="space-y-6 px-4 pt-6 pb-10"><h1 className="px-1 text-[1.75rem] leading-tight font-bold tracking-tight text-ink">Devices</h1><DevicesPanel account={rt.account} /></div>}
         {tab === 'settings' && <SettingsScreen rt={rt} />}
       </main>
+      {/* Bottom centre above the tab bar, level with the + button; under the + menu's dimmed backdrop (z-20). */}
+      <ScrollToTop target={mainRef} className="absolute bottom-[calc(6.625rem+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2" />
       <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[calc(env(safe-area-inset-bottom)+6.5rem)] bg-linear-to-t from-surface from-25% to-transparent" />
       <nav aria-label="Main" className="absolute inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-10 grid grid-cols-5 rounded-3xl bg-raised p-1.5 text-muted shadow-float ring-1 ring-line/60">
         {TABS.map(({ tab: t, label, icon: Icon }) => (

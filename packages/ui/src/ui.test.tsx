@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 import type { ClipKind } from '@clipply/shared-schemas';
 
 import { Plus } from 'lucide-react';
 import { optimistic } from './optimistic';
-import { AddClip, ClipList, ClipplyProvider, formatBytes, formatRelative, ItemViewer, KindFilter, MEDIA_KINDS, SearchBar, type ClipplyClient } from './index';
+import { AddClip, ClipList, ClipplyProvider, formatBytes, formatRelative, ItemViewer, KindFilter, MEDIA_KINDS, ScrollToTop, SearchBar, type ClipplyClient } from './index';
 
 const DEVICE = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 
@@ -566,4 +566,30 @@ describe('keyboard, transforms and image text', () => {
     expect(screen.queryByText('Ctrl F')).toBeNull();
   });
 
+});
+
+describe('ScrollToTop', () => {
+  it('shows once the container is scrolled past a screen and scrolls it back to the top', async () => {
+    function Pane() {
+      const ref = useRef<HTMLDivElement>(null);
+      return <><div ref={ref} data-testid="pane" /><ScrollToTop target={ref} className="" /></>;
+    }
+    render(<Pane />);
+    const pane = screen.getByTestId('pane');
+    const scrollTo = vi.fn();
+    Object.assign(pane, { scrollTo });
+    Object.defineProperty(pane, 'clientHeight', { value: 500 });
+    const scrollAt = (top: number): void => {
+      Object.defineProperty(pane, 'scrollTop', { value: top, configurable: true });
+      fireEvent.scroll(pane);
+    };
+
+    scrollAt(400);
+    expect(screen.queryByRole('button', { name: 'Back to top' })).toBeNull();
+    scrollAt(600);
+    await userEvent.click(screen.getByRole('button', { name: 'Back to top' }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    scrollAt(0);
+    expect(screen.queryByRole('button', { name: 'Back to top' })).toBeNull();
+  });
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
 import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, ContourLines, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
+import { AddClip, AppVersion, ClipList, ContourLines, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -38,6 +38,7 @@ export function useStatus(): [DesktopStatus | null, () => void] {
 export function App() {
   const [tab, setTab] = useState<Tab>('clipboard');
   const [status, refresh] = useStatus();
+  const mainRef = useRef<HTMLElement>(null);
 
   if (status && status.vault !== 'ready') return <VaultProblem status={status} />;
 
@@ -88,7 +89,7 @@ export function App() {
       </nav>
       <div className="relative isolate min-w-0 flex-1">
       <PageBackdrop />
-      <main className="h-full overflow-y-auto">
+      <main ref={mainRef} className="h-full overflow-y-auto">
         <div className="px-6 pt-4 empty:hidden"><UpdateNotice client={window.clipply.updates} /></div>
         {tab !== 'devices' && (
           <div className="px-6 pt-4 empty:hidden"><JoinRequestBanner account={window.clipply.account} onReview={() => setTab('devices')} /></div>
@@ -99,6 +100,8 @@ export function App() {
         {tab === 'devices' && <DevicesScreen />}
         {tab === 'settings' && <SettingsScreen status={status} onChanged={refresh} />}
       </main>
+      {/* Bottom centre, level with the + button in the corner. */}
+      <ScrollToTop target={mainRef} className="absolute bottom-9.5 left-1/2 z-10 -translate-x-1/2" />
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
-import { useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Check, CheckSquare, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { ArrowUp, Check, CheckSquare, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 import { htmlToText } from '@clipply/sync-engine/html';
@@ -276,6 +276,34 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
         </button>
       </footer>}
     </article>
+  );
+}
+
+/**
+ * Floating "back to top" button for a scrolling container, shown once it is scrolled down more than a screen.
+ * `className` positions it (each shell knows where its bars and floating buttons sit).
+ */
+export function ScrollToTop({ target, className }: { target: RefObject<HTMLElement | null>; className: string }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const el = target.current;
+    if (!el) return;
+    const onScroll = (): void => setShown(el.scrollTop > el.clientHeight);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [target]);
+  if (!shown) return null;
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  return (
+    <button
+      type="button"
+      title="Back to top"
+      aria-label="Back to top"
+      onClick={() => target.current?.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' })}
+      className={`flex size-11 animate-pop items-center justify-center rounded-full bg-raised text-muted shadow-float ring-1 ring-line/60 transition-colors hover:text-accent ${className}`}
+    >
+      <ArrowUp aria-hidden className="size-5" />
+    </button>
   );
 }
 
