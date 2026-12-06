@@ -2,7 +2,7 @@ import { createApiClient, ApiError, type ApiClient } from '@clipply/api-client';
 import { createKeyring, rosterEntry, toB64, type Keyring } from '@clipply/crypto';
 import { kvRepo, outboxRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
-import type { DevicePlatform } from '@clipply/shared-schemas';
+import type { DeviceOs, DevicePlatform } from '@clipply/shared-schemas';
 
 import type { ClipLibrary } from './library';
 import { SYNC_CURSOR, SyncEngine, type BlobDownloader, type BlobUploader } from './sync';
@@ -57,7 +57,7 @@ export interface AccountDeps {
    * in, so signing in again registers it as a new device that must be approved.
    */
   newIdentity?: () => Promise<DeviceIdentity>;
-  device: { name: string; platform: DevicePlatform; appVersion: string };
+  device: { name: string; platform: DevicePlatform; os?: DeviceOs; appVersion: string };
   getKeyring: () => Keyring;
   /** Persists the keyring in OS-protected storage. */
   setKeyring: (ring: Keyring) => Promise<void>;
@@ -173,7 +173,10 @@ export class AccountController {
       const { device } = this.d;
       return this.api.signInWithGoogle({
         idToken,
-        device: { id: this.identity.deviceId, name: device.name, platform: device.platform, appVersion: device.appVersion, keys: this.publicKeys() },
+        device: {
+          id: this.identity.deviceId, name: device.name, platform: device.platform, ...(device.os ? { os: device.os } : {}),
+          appVersion: device.appVersion, keys: this.publicKeys(),
+        },
       });
     };
     let auth: Awaited<ReturnType<typeof register>>;

@@ -1,6 +1,7 @@
 {
   "name": "clipply",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "workspaces": [
     "apps/*",
@@ -38,6 +39,7 @@
     "release:build": "node scripts/release.mjs build",
     "release:build:linux": "node scripts/release.mjs build linux",
     "release:build:android": "node scripts/release.mjs build android",
+    "release:build:windows": "node scripts/release.mjs build windows",
     "release:tag": "node scripts/release.mjs tag",
     "release:push": "node scripts/release.mjs push",
     "release:upload": "node scripts/release.mjs upload"

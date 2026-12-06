@@ -12,14 +12,14 @@ import { ClipLibrary, uuidv7, type CaptureInput } from '@clipply/sync-engine';
 
 import { autostartEntry, setAutostart } from './autostart';
 import { fileChunkStore } from './chunkStore';
-import { ElectronClipboardProvider, rawFormat, type ClipboardLike, type ClipboardProvider, type FileRef } from './clipboard/provider';
+import { ElectronClipboardProvider, IMAGE_RECHECK_MS, rawFormat, type ClipboardLike, type ClipboardProvider, type FileRef } from './clipboard/provider';
 import { DesktopCore, type ClipboardWrite } from './core';
 import { registerIpc, type IpcMainLike } from './ipc';
 import { cannotElevate, relaunchAfterExit } from './relaunch';
 import { watchScreenshots } from './screenshot/watcher';
 import { loadSettings, saveSettings, Settings } from './settings';
 import { CLIPPLY_PATH, formatStringArray, installGnomeShortcut, parseStringArray } from './shortcuts/gnome';
-import { openVault, type SecretStorage } from './vault';
+import { keyringBackend, openVault, type SecretStorage } from './vault';
 import { kvRepo } from '@clipply/database';
 
 const records: LogRecord[] = [];
@@ -158,6 +158,80 @@ describe('ElectronClipboardProvider', () => {
     cb2.set({ 'image/png': Uint8Array.of(1), 'text/plain': 'caption' });
     await noImg.p.poll();
     expect(noImg.seen).toEqual([{ type: 'text', text: 'caption' }]);
+  });
+
+  describe('on Windows', () => {
+    function windowsProvider(cb: ReturnType<typeof fakeClipboard>, now = () => 0, has?: (t: string) => boolean) {
+      const p = new ElectronClipboardProvider({
+        clipboard: has ? { ...cb.clipboard, has: async (t) => has(t) } : cb.clipboard,
+        decodeImage: (png) => ({ pixels: png, thumb: Uint8Array.of(1) }),
+        captureImages: () => true,
+        log,
+        intervalMs: 1_000_000,
+        platform: 'win32',
+        now,
+      });
+      const seen: CaptureInput[] = [];
+      p.onClipboardChanged((i) => seen.push(i));
+      return { p, seen };
+    }
+    const utf16z = (s: string): Uint8Array => new Uint8Array(Buffer.from(`${s}\0`, 'utf16le'));
+    const dword = (n: number): Uint8Array => new Uint8Array(new Uint32Array([n]).buffer);
+
+    it('skips copies flagged by password managers, listed or only reported by has()', async () => {
+      const cb = fakeClipboard();
+      let hidden = false;
+      const { p, seen } = windowsProvider(cb, () => 0, (t) => hidden && t === rawFormat('Clipboard Viewer Ignore'));
+      expect(p.name).toBe('electron-win32');
+      await p.start();
+      cb.set({ 'text/plain': 'pw1', [rawFormat('ExcludeClipboardContentFromMonitorProcessing')]: '' });
+      await p.poll();
+      cb.set({ 'text/plain': 'pw2', [rawFormat('CanIncludeInClipboardHistory')]: dword(0) });
+      await p.poll();
+      hidden = true;
+      cb.set({ 'text/plain': 'pw3' });
+      await p.poll();
+      hidden = false;
+      cb.set({ 'text/plain': 'fine', [rawFormat('CanIncludeInClipboardHistory')]: dword(1) });
+      await p.poll();
+      expect(seen).toEqual([{ type: 'text', text: 'fine' }]);
+    });
+
+    it('captures a file copied in Explorer from FileNameW', async () => {
+      const cb = fakeClipboard();
+      const { p, seen } = windowsProvider(cb);
+      const f = join(tmp, 'budget.xlsx');
+      writeFileSync(f, 'PK');
+      cb.set({ [rawFormat('FileNameW')]: utf16z(f), [rawFormat('Preferred DropEffect')]: dword(5) });
+      await p.poll();
+      await p.poll();
+      expect(seen).toEqual([{ type: 'file', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: new Uint8Array(Buffer.from('PK')), name: 'budget.xlsx' }]);
+    });
+
+    it('re-hashes an unchanged image entry at most every IMAGE_RECHECK_MS', async () => {
+      const cb = fakeClipboard();
+      let t = 0;
+      const { p, seen } = windowsProvider(cb, () => t);
+      cb.set({ 'image/png': Uint8Array.of(1) });
+      await p.poll();
+      expect(seen).toHaveLength(1);
+      const getTypeSpy = vi.fn();
+      const original = cb.clipboard.read;
+      cb.clipboard.read = vi.fn(async () => (await original()).map((i) => ({ ...i, getType: (x: string) => (getTypeSpy(x), i.getType(x)) })));
+      // A different image of the same kind: not looked at until the recheck interval has passed.
+      cb.set({ 'image/png': Uint8Array.of(2) });
+      t = IMAGE_RECHECK_MS - 1;
+      await p.poll();
+      expect(seen).toHaveLength(1);
+      expect(getTypeSpy).not.toHaveBeenCalled();
+      t = IMAGE_RECHECK_MS;
+      await p.poll();
+      expect(seen.map((i) => i.type === 'image' && [...i.data])).toEqual([[1], [2]]);
+      // A change of formats (text copied) is seen on the next poll.
+      cb.set({ 'text/plain': 'now text' });
+      await p.poll();
+      expect(seen[2]).toEqual({ type: 'text', text: 'now text' });
+    });
   });
 
   it('captures html-only content and survives read errors', async () => {
@@ -304,6 +378,14 @@ describe('vault', () => {
     expect(await openVault(storage(), join(tmp, 'v'), true, () => DEVICE)).toEqual({ status: 'error', reason: 'missing' });
     writeFileSync(join(tmp, 'bad'), 'garbage');
     expect(await openVault(storage(), join(tmp, 'bad'), true, () => DEVICE)).toEqual({ status: 'error', reason: 'unreadable' });
+  });
+
+  it('opens on Windows, where safeStorage has no getSelectedStorageBackend', async () => {
+    const { getSelectedStorageBackend: _linuxOnly, ...windows } = storage();
+    expect(keyringBackend(windows, 'win32')).toBe('dpapi');
+    expect(keyringBackend(windows, 'linux')).toBe('unknown');
+    expect((await openVault(windows, join(tmp, 'win'), false, () => DEVICE, 'win32')).status).toBe('ready');
+    expect(await openVault(windows, join(tmp, 'win2'), false, () => DEVICE, 'linux')).toEqual({ status: 'no_keyring', backend: 'unknown' });
   });
 });
 

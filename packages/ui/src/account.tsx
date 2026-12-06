@@ -5,6 +5,7 @@ import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
 import { buttonClass, SettingsSection } from './settings';
 import { formatRelative } from './time';
+import { errorText, friendlyError } from './errors';
 
 /** Platform bridge for account, vault and device management (desktop: IPC; Android: in-WebView). */
 export interface AccountClient {
@@ -39,7 +40,8 @@ export interface AccountClient {
   setSyncPaused(paused: boolean): Promise<void>;
 }
 
-const message = (e: unknown): string => (e instanceof Error ? e.message.replace(/^\w+Error: /, '') : String(e));
+/** Plain-language error for people; raw server codes stay out of the UI (errors.ts). */
+const message = friendlyError;
 
 function useAccountStatus(account: AccountClient): AccountStatus | null {
   const [status, setStatus] = useState<AccountStatus | null>(null);
@@ -477,6 +479,27 @@ function AddDevice({ account, onAdded }: { account: AccountClient; onAdded: () =
   );
 }
 
+/** How many devices wait for this device's approval; 0 until this device can approve (vault ready). */
+export function usePendingApprovals(account: AccountClient): number {
+  const status = useAccountStatus(account);
+  return status?.vault === 'ready' ? (status.joinRequests?.length ?? 0) : 0;
+}
+
+/**
+ * Pulsing count for the Devices tab while devices wait for approval. Screen readers get the sentence;
+ * `className` positions it and sets the colours.
+ */
+export function PendingApprovalsBadge({ count, className = '' }: { count: number; className?: string }) {
+  if (count === 0) return null;
+  return (
+    <span className={`relative flex ${className}`}>
+      <span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-clip opacity-50" />
+      <span aria-hidden className="relative min-w-5 rounded-full bg-clip px-1.5 text-center text-xs font-bold leading-5 text-white tabular-nums">{count}</span>
+      <span className="sr-only">, {count === 1 ? '1 device waits' : `${count} devices wait`} for approval</span>
+    </span>
+  );
+}
+
 /** Shown on every screen of a connected device while another device waits for its approval. */
 export function JoinRequestBanner({ account, onReview }: { account: AccountClient; onReview: () => void }) {
   const status = useAccountStatus(account);
@@ -559,7 +582,7 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
         if (r.recoveryKey) setRecoveryKey({ key: r.recoveryKey, replaced: false });
       } catch (e) {
         // This device still belongs to another account (signed out by an older version, which kept its history).
-        if (!message(e).endsWith('device_id_taken')) throw e;
+        if (!errorText(e).endsWith('device_id_taken')) throw e;
         if (!window.confirm('This device still has clipboard history and keys from the account used here before. Signing in with a different account deletes them from this device; clips already synced stay in that account. Continue?')) return;
         await account.signOut();
         await attempt();
@@ -586,7 +609,7 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
             {/* Why sync stopped, when it did by itself (the session ran out); history on this device is kept. */}
             {status.sync.error && <p role="status" className="text-sm font-semibold text-danger">{status.sync.error} Your clips on this device are kept.</p>}
           </div>
-          {status.sync.error && <p className="text-sm text-danger">{status.sync.error}</p>}
+          {status.sync.error && <p className="text-sm text-danger">{friendlyError(status.sync.error)}</p>}
           <div className="*:w-full sm:*:w-auto">
             <Button tone="primary" disabled={busy} onClick={signIn}>{busy ? 'Waiting for browser…' : 'Sign in with Google'}</Button>
           </div>

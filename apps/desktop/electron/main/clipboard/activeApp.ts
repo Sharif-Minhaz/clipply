@@ -20,6 +20,8 @@ export function parseWmClass(out: string): string[] {
  * no xprop, or a native Wayland window has focus (GNOME does not expose those to X clients).
  */
 export async function activeAppClasses(): Promise<string[] | null> {
+  // xprop is X11 only; on Windows the focused app needs a native call (not done yet).
+  if (process.platform !== 'linux') return null;
   const root = await xprop(['-root', '_NET_ACTIVE_WINDOW']);
   const id = root && parseActiveWindow(root);
   if (!id) return null;

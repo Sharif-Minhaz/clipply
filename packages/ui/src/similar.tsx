@@ -8,6 +8,7 @@ import { useThumbUrl } from './hooks';
 import { buttonClass } from './settings';
 import { groupSimilarImages, markImage, type ImageMark } from './similarImages';
 import { formatBytes, formatRelative } from './time';
+import { friendlyError } from './errors';
 
 const PAGE = 200;
 
@@ -52,7 +53,7 @@ export function SimilarPanel({ mark = markImage }: { mark?: typeof markImage }) 
         if (found.length === 0) setNote('No similar clips found.');
         else setGroups(found);
       } catch (e) {
-        setNote(e instanceof Error ? e.message : String(e));
+        setNote(friendlyError(e));
       } finally {
         setProgress(null);
       }
@@ -118,7 +119,7 @@ function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClo
         for (; done < ids.length; done += 500) await client.remove(ids.slice(done, done + 500));
       } catch (e) {
         removed.current -= ids.length - done;
-        const why = e instanceof Error ? e.message : String(e);
+        const why = friendlyError(e);
         if (!open.current) return window.alert(`Clipply could not delete ${ids.length - done} similar clip${ids.length - done === 1 ? '' : 's'}: ${why}`);
         setGroups((g) => [...g, ...which]);
         setError(why);

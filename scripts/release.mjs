@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Release pipeline: bump → build (Linux + Android in parallel) → commit + tag → push → GitHub release.
-// Two paths, same steps (docs/release.md): local builds everything here; CI builds on GitHub Actions
-// (.github/workflows/release.yml runs `build` + `upload` there).
+// Two paths, same steps (docs/release.md): local builds Linux + Android here; CI builds on GitHub Actions
+// (.github/workflows/release.yml runs `build` + `upload` there) and adds the Windows installer, built on
+// a Windows runner. `build windows` also works locally on Windows.
 //
 //   npm run publish [-- patch|minor|major|x.y.z]      local: everything, in order (default: patch)
 //   npm run publish:ci [-- patch|minor|major|x.y.z]   CI: bump → tag → push → dispatch
 //   npm run release:bump [-- patch|minor|major|x.y.z]
-//   npm run release:build | release:build:linux | release:build:android
+//   npm run release:build | release:build:linux | release:build:android | release:build:windows
 //   npm run release:tag      commit the version files + create tag v<version>
 //   npm run release:push     push branch + tag
 //   npm run release:upload   create/complete the GitHub release from release/v<version>/
@@ -117,7 +118,7 @@ function preflightBuild(targets) {
     checkApiUrl(join(ROOT, 'apps/mobile/.env'), 'VITE_API_URL');
     javaHome();
   }
-  if (targets.includes('linux')) checkApiUrl(join(ROOT, 'apps/desktop/.env'), 'MAIN_VITE_API_URL');
+  if (targets.includes('linux') || targets.includes('windows')) checkApiUrl(join(ROOT, 'apps/desktop/.env'), 'MAIN_VITE_API_URL');
 }
 
 function preflightGit() {
@@ -153,7 +154,8 @@ function run(name, cmd, args, env) {
   const file = createWriteStream(logPath);
   const tag = `\x1b[35m[${name}]\x1b[0m `;
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd: ROOT, env });
+    // npm is npm.cmd on Windows, which Node only starts through a shell.
+    const child = spawn(cmd, args, { cwd: ROOT, env, shell: process.platform === 'win32' });
     for (const stream of [child.stdout, child.stderr]) {
       let rest = '';
       stream.on('data', (chunk) => {
@@ -207,6 +209,19 @@ async function buildLinux(v) {
   log(`linux: staged ${assets.join(', ')}`);
 }
 
+async function buildWindows(v) {
+  if (process.platform !== 'win32') fail('windows: build on Windows (the release workflow uses a Windows runner)');
+  await run('windows', 'npm', ['run', 'dist:win', '-w', '@clipply/desktop', '--', '--publish', 'never'], buildEnv());
+  const files = readdirSync(P.desktopDist);
+  const assets = [`Clipply-Setup-${v}.exe`, `Clipply-Setup-${v}.exe.blockmap`, 'latest.yml'];
+  const missing = assets.filter((f) => !files.includes(f));
+  if (missing.length) fail(`windows: missing ${missing.join(', ')} in ${P.desktopDist}`);
+  if (!readFileSync(join(P.desktopDist, 'latest.yml'), 'utf8').includes(`version: ${v}`)) fail('windows: latest.yml is not for this version');
+  const dir = stageDir(v);
+  for (const f of assets) copyFileSync(join(P.desktopDist, f), join(dir, f));
+  log(`windows: staged ${assets.join(', ')}`);
+}
+
 async function buildAndroid(v) {
   const home = javaHome();
   const started = Date.now();
@@ -221,11 +236,12 @@ async function buildAndroid(v) {
 
 async function build(target = 'all') {
   const targets = target === 'all' ? ['linux', 'android'] : [target];
-  if (!targets.every((t) => t === 'linux' || t === 'android')) fail(`unknown build target: ${target}`);
+  const builders = { linux: buildLinux, android: buildAndroid, windows: buildWindows };
+  if (!targets.every((t) => t in builders)) fail(`unknown build target: ${target}`);
   preflightBuild(targets);
   const v = currentVersion();
   log(`building ${targets.join(' + ')} for ${v}${targets.length > 1 ? ' in parallel' : ''}`);
-  const results = await Promise.allSettled(targets.map((t) => (t === 'linux' ? buildLinux(v) : buildAndroid(v))));
+  const results = await Promise.allSettled(targets.map((t) => builders[t](v)));
   const failed = results.flatMap((r, i) => (r.status === 'rejected' ? [[targets[i], r.reason]] : []));
   for (const [t, e] of failed) console.error(`\x1b[31m✗ ${t}: ${e.message}\x1b[0m`);
   if (failed.length) fail(`build failed; retry with: ${failed.map(([t]) => `npm run release:build:${t}`).join(' / ')}`);
@@ -284,13 +300,17 @@ async function api(method, url, { body, raw, contentType } = {}) {
 }
 
 const REQUIRED_ASSETS = [/\.AppImage$/, /\.deb$/, /^latest-linux\.yml$/, /\.apk$/];
+// Only CI has a Windows runner; a local release ships without the installer (and Windows updaters
+// keep the version they have until the next CI release).
+const CI_ASSETS = [/^Clipply-Setup-.+\.exe$/, /^latest\.yml$/];
 
 async function upload() {
   const v = currentVersion();
   const t = tagOf(v);
   const dir = join(P.out, t);
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f !== 'SHA256SUMS') : [];
-  const missing = REQUIRED_ASSETS.filter((re) => !files.some((f) => re.test(f)));
+  const required = process.env.GITHUB_ACTIONS ? [...REQUIRED_ASSETS, ...CI_ASSETS] : REQUIRED_ASSETS;
+  const missing = required.filter((re) => !files.some((f) => re.test(f)));
   if (missing.length) fail(`release/${t}/ is missing ${missing.join(', ')}; run npm run release:build first`);
   writeFileSync(join(dir, 'SHA256SUMS'), files.map((f) => `${createHash('sha256').update(readFileSync(join(dir, f))).digest('hex')}  ${f}\n`).join(''));
   files.push('SHA256SUMS');

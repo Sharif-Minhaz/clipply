@@ -25,6 +25,7 @@ Pushing never replaces any OS clipboard. Writing an item to the OS clipboard is 
 ## 3. Loop prevention
 
 - Items arriving through pull are written to the DB directly; they never pass through the capture pipeline.
+- A pull asks for the largest page the server allows (500 items, capped at ~3 MB) and `ClipLibrary.applyRemotePage` applies each page in one transaction: two queries read the page's existing rows and queued ops, one query finds duplicates by content hash, rows go in as multi-row INSERTs, and listeners are notified once. Per-item transactions (one bridge round trip per statement and a disk sync per COMMIT on Android, plus a UI refresh per item) made a first sync of 1,200 items take minutes.
 - When the app itself writes to the OS clipboard (user clicked "copy"), the provider records the content hash and ignores the next change event with that hash.
 - Capture of a hash already present in history bumps that item to the top locally instead of creating a new item.
 - `opId` makes retries idempotent; item `id` makes upserts idempotent.

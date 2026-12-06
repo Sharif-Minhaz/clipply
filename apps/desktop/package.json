@@ -3,6 +3,7 @@
   "productName": "Clipply",
   "version": "0.1.17",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Clipply — end-to-end encrypted clipboard history",
   "main": "out/main/index.js",
@@ -13,7 +14,8 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
     "test": "vitest run",
     "dist": "electron-vite build && electron-builder --linux",
-    "dist:dir": "electron-vite build && electron-builder --linux --dir"
+    "dist:dir": "electron-vite build && electron-builder --linux --dir",
+    "dist:win": "electron-vite build && electron-builder --win nsis"
   },
   "devDependencies": {
     "@clipply/crypto": "*",

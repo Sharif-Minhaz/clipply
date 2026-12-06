@@ -4,7 +4,7 @@ import type { Logger } from '@clipply/logger';
 import { cannotElevate, relaunchAfterExit } from './relaunch';
 
 /**
- * Downloads the newest GitHub release (files listed in its latest-linux.yml, SHA-512 checked) and
+ * Downloads the newest GitHub release (files listed in its latest-linux.yml / latest.yml, SHA-512 checked) and
  * restarts into it. The AppImage replaces its own file; the deb is installed with dpkg through
  * pkexec, so the system asks for the admin password. Resolves just before the app quits. Only this
  * explicit action installs: never on quit, where a password prompt would hold up quitting.
@@ -15,8 +15,9 @@ export async function installUpdate(log: Logger, onProgress: (percent: number) =
   if (!autoUpdater.isUpdaterActive()) throw new Error('This copy of Clipply cannot update itself. Download the new version from the release page.');
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
-  const appImage = !!process.env.APPIMAGE;
-  if (!appImage && cannotElevate()) {
+  // AppImage and the Windows installer restart into the new version themselves; the deb needs pkexec.
+  const selfRestarting = !!process.env.APPIMAGE || process.platform === 'win32';
+  if (!selfRestarting && cannotElevate()) {
     throw new Error('Clipply cannot ask for the admin password in this session. Quit Clipply from its tray icon, open it again, then update.');
   }
   autoUpdater.logger = { info: (m) => log.info(String(m)), warn: (m) => log.warn(String(m)), error: (m) => log.error(String(m)), debug: (m) => log.debug(String(m)) };
@@ -32,8 +33,8 @@ export async function installUpdate(log: Logger, onProgress: (percent: number) =
     await autoUpdater.downloadUpdate();
     // The deb installs right here (dpkg through pkexec); the restart is ours, see relaunchAfterExit. The
     // AppImage updater starts the new file itself, with a plain spawn.
-    autoUpdater.quitAndInstall(true, appImage);
-    if (!appImage && !failure) relaunchAfterExit(process.argv.slice(1));
+    autoUpdater.quitAndInstall(true, selfRestarting);
+    if (!selfRestarting && !failure) relaunchAfterExit(process.argv.slice(1));
   } finally {
     autoUpdater.off('error', onError);
     autoUpdater.off('download-progress', onDownload);

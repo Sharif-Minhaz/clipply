@@ -6,6 +6,7 @@ import { ActionSelect } from './components';
 import { useStoredChoice } from './hooks';
 import { encodeSized, IMAGE_FORMATS, type ExportSize, type ImageType } from './imageTools';
 import { formatBytes } from './time';
+import { friendlyError } from './errors';
 
 /** Binary sizes, as formatBytes shows them, so "Under 1 MB" never reads as 1.0 MB+. */
 const SIZES: ReadonlyArray<{ value: string; label: string; size: ExportSize }> = [
@@ -42,7 +43,7 @@ export function ImageExport({ source }: { source: () => Promise<HTMLCanvasElemen
       setNote({ text: `${action === 'copy' ? 'Copied' : 'Saved'} as ${format.label} · ${formatBytes(data.length)}` });
       setTimeout(() => setNote(null), 2500);
     } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : String(e), error: true });
+      setNote({ text: friendlyError(e), error: true });
     } finally {
       setBusy(false);
     }

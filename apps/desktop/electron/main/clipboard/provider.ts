@@ -20,6 +20,8 @@ export interface ClipboardProvider {
 /** Structural view of Electron 45's async clipboard, so tests can supply a fake. */
 export interface ClipboardLike {
   read(): Promise<Array<{ types: string[]; getType(type: string): Promise<unknown> }>>;
+  /** Asks the OS for one format directly, also when `read()` does not list it. */
+  has?(type: string): Promise<boolean>;
 }
 
 export interface DecodedImage {
@@ -31,6 +33,23 @@ export interface DecodedImage {
 export const rawFormat = (f: string): string => `electron application/osclipboard;format="${f}"`;
 const PASSWORD_HINT = rawFormat('x-kde-passwordManagerHint');
 const TIMESTAMP = rawFormat('TIMESTAMP');
+
+/**
+ * Windows: formats a password manager (KeePass, KeePassXC, Bitwarden…) adds so clipboard monitors and
+ * Windows' own history skip the copy. The first two mean "skip" by being there at all.
+ */
+const WIN_EXCLUDE = [rawFormat('ExcludeClipboardContentFromMonitorProcessing'), rawFormat('Clipboard Viewer Ignore')];
+/** Windows: a DWORD; 0 keeps the copy out of clipboard history. */
+const WIN_HISTORY_ALLOWED = rawFormat('CanIncludeInClipboardHistory');
+/** Windows: the first file of a copy in Explorer, as a NUL-terminated UTF-16LE path. */
+const WIN_FILE_NAME = rawFormat('FileNameW');
+
+/**
+ * Without an X TIMESTAMP (Windows) an image can only be told apart by its bytes, which means encoding and
+ * hashing the whole PNG. While the same kind of image entry stays on the clipboard, that is redone at
+ * most this often instead of on every poll; any change to the entry's formats is still seen at once.
+ */
+export const IMAGE_RECHECK_MS = 3_000;
 
 const sha = (data: Uint8Array | string): string => createHash('sha256').update(data).digest('hex');
 
@@ -99,6 +118,8 @@ export async function loadFile(ref: FileRef): Promise<CaptureInput | null> {
 
 const textOf = async (v: unknown): Promise<string> => (typeof v === 'string' ? v : new TextDecoder().decode(await bytesOf(v)));
 
+type ClipboardItemLike = Awaited<ReturnType<ClipboardLike['read']>>[number];
+
 type Snapshot =
   | { sig: string; read: null }
   | { sig: string; read: () => Promise<Array<CaptureInput | FileRef>> };
@@ -111,23 +132,42 @@ export interface ElectronProviderOptions {
   onFileRef?: (ref: FileRef) => void;
   log: Logger;
   intervalMs?: number;
+  /** Turns on the Windows clipboard formats (password-manager flags, Explorer file names). */
+  platform?: NodeJS.Platform;
+  now?: () => number;
 }
+
+/** The path in a `FileNameW` entry: UTF-16LE up to the first NUL. */
+export function windowsFileName(raw: Uint8Array): string {
+  return new TextDecoder('utf-16le').decode(raw).split('\0')[0]!.trim();
+}
+
+const isZeroDword = (raw: Uint8Array): boolean => raw.length >= 4 && new DataView(raw.buffer, raw.byteOffset, 4).getUint32(0, true) === 0;
 
 /**
  * Polls Electron's clipboard. On GNOME Wayland this works unfocused only when Electron runs on
  * XWayland (`--ozone-platform=x11`, the clipboard helper process there), because Mutter mirrors the Wayland
- * clipboard into the X selection (measured, docs/desktop.md). A poll reads the type list and the
- * text (a few ms); image bytes are fetched only when the X TIMESTAMP target changes.
+ * clipboard into the X selection (measured, docs/desktop.md). On Windows any process may read the
+ * clipboard, so this runs in the main process. A poll reads the type list and the text (a few ms);
+ * image bytes are fetched only when the X TIMESTAMP target changes (Windows: see IMAGE_RECHECK_MS).
  * Plaintext is never kept between polls: change detection compares SHA-256 digests.
  */
 export class ElectronClipboardProvider implements ClipboardProvider {
-  readonly name = 'electron-x11';
+  readonly name: string;
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastSig: string | null = null;
+  /** When an image entry without a TIMESTAMP was last hashed, and its format list then. */
+  private lastImage: { types: string; at: number } | null = null;
   private polling = false;
   private callback: ((input: CaptureInput) => void) | null = null;
+  private readonly windows: boolean;
+  private readonly now: () => number;
 
-  constructor(private readonly opts: ElectronProviderOptions) {}
+  constructor(private readonly opts: ElectronProviderOptions) {
+    this.windows = (opts.platform ?? process.platform) === 'win32';
+    this.name = this.windows ? 'electron-win32' : 'electron-x11';
+    this.now = opts.now ?? Date.now;
+  }
 
   onClipboardChanged(callback: (input: CaptureInput) => void): void {
     this.callback = callback;
@@ -184,7 +224,7 @@ export class ElectronClipboardProvider implements ClipboardProvider {
   }
 
   /** The copy with its formatting, when it has any worth keeping; links and code stay plain text clips. */
-  private async formatted(item: Awaited<ReturnType<ClipboardLike['read']>>[number], text: string): Promise<CaptureInput | null> {
+  private async formatted(item: ClipboardItemLike, text: string): Promise<CaptureInput | null> {
     if (!item.types.includes('text/html') || text.trim() === '' || classifyText(text) !== 'text') return null;
     try {
       const html = await textOf(await item.getType('text/html'));
@@ -195,19 +235,49 @@ export class ElectronClipboardProvider implements ClipboardProvider {
     }
   }
 
+  /** Windows password-manager flags (WIN_EXCLUDE, WIN_HISTORY_ALLOWED = 0). */
+  private async windowsSecret(item: ClipboardItemLike): Promise<boolean> {
+    for (const format of WIN_EXCLUDE) {
+      if (item.types.includes(format) || (await this.opts.clipboard.has?.(format).catch(() => false))) return true;
+    }
+    if (!item.types.includes(WIN_HISTORY_ALLOWED)) return false;
+    const value = await item.getType(WIN_HISTORY_ALLOWED).then(bytesOf, () => null);
+    return value !== null && isZeroDword(value);
+  }
+
+  /** Paths of files copied in a file manager, and what identifies that copy; null when the copy holds no files. */
+  private async copiedFiles(item: ClipboardItemLike): Promise<{ key: string; paths: string[] } | null> {
+    if (item.types.includes('text/uri-list')) {
+      const list = await textOf(await item.getType('text/uri-list'));
+      return { key: list, paths: filePaths(list) };
+    }
+    // Explorer offers the first file's path as FileNameW when Chromium does not list the copy as a uri-list.
+    if (this.windows && item.types.includes(WIN_FILE_NAME)) {
+      const path = windowsFileName(await bytesOf(await item.getType(WIN_FILE_NAME)));
+      return { key: path, paths: path ? [path] : [] };
+    }
+    return null;
+  }
+
   private async snapshot(): Promise<Snapshot> {
     const [item] = await this.opts.clipboard.read();
     if (!item || item.types.length === 0) return { sig: 'empty', read: null };
     const has = (t: string): boolean => item.types.includes(t);
 
     // Password managers flag secrets; they are never captured.
-    if (has(PASSWORD_HINT)) return { sig: 'secret', read: null };
+    if (has(PASSWORD_HINT) || (this.windows && (await this.windowsSecret(item)))) return { sig: 'secret', read: null };
 
     if (has('image/png') && this.opts.captureImages()) {
       const stamp = has(TIMESTAMP) ? sha(await bytesOf(await item.getType(TIMESTAMP))) : null;
+      const types = item.types.join('\n');
+      const now = this.now();
+      if (!stamp && this.lastSig?.startsWith('img:') && this.lastImage?.types === types && now - this.lastImage.at < IMAGE_RECHECK_MS) {
+        return { sig: this.lastSig, read: null };
+      }
       let png: Uint8Array | null = null;
       const loadPng = async (): Promise<Uint8Array> => (png ??= await bytesOf(await item.getType('image/png')));
       const sig = `img:${stamp ?? sha(await loadPng())}`;
+      if (!stamp) this.lastImage = { types, at: now };
       return {
         sig,
         read: async () => {
@@ -218,12 +288,12 @@ export class ElectronClipboardProvider implements ClipboardProvider {
       };
     }
     // Files copied in a file manager: their contents, one clip each. Folders, oversize files or too many files fall back to the paths as text.
-    if (has('text/uri-list')) {
-      const list = await textOf(await item.getType('text/uri-list'));
-      const sig = `file:${sha(list)}`;
+    const copied = await this.copiedFiles(item);
+    if (copied) {
+      const sig = `file:${sha(copied.key)}`;
       // Still the same copy: nothing on disk is touched again.
       if (sig === this.lastSig) return { sig, read: null };
-      const refs = await fileRefs(filePaths(list), this.opts.log);
+      const refs = await fileRefs(copied.paths, this.opts.log);
       if (refs.length > 0) return { sig, read: async () => refs };
     }
     if (has('text/plain')) {

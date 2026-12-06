@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createKeyring, rotateKeyring } from '@clipply/crypto';
+import { z } from 'zod';
+import { createKeyring, generateDeviceKeys, rotateKeyring, toB64 } from '@clipply/crypto';
+import { Device } from '@clipply/shared-schemas';
 
 import { REVOKED_DEVICE_TTL_SECONDS } from '../src/db';
 import { loadConfig } from '../src/config';
@@ -19,6 +21,25 @@ const push = (d: Awaited<ReturnType<typeof signIn>>, ops: unknown[]) => request(
 const upsert = (item: ReturnType<typeof encryptedItem>, baseRev = 0, opId = randomUUID()) => ({ type: 'upsert', opId, baseRev, item });
 
 describe('auth', () => {
+  it('stores the device os, learns it on a later sign-in, and stays readable for apps without it', async () => {
+    const keys = generateDeviceKeys();
+    const id = randomUUID();
+    const signInAs = (os?: string) => request(h.app).post('/v1/auth/google').send({
+      idToken: 'google:dora:dora@example.com',
+      device: { id, name: 'desk', platform: 'ubuntu', ...(os ? { os } : {}), appVersion: '0.1.18', keys: { boxPublicKey: toB64(keys.box.publicKey), signPublicKey: toB64(keys.sign.publicKey) } },
+    });
+    const before = await signInAs();
+    expect(before.body.device).not.toHaveProperty('os');
+    const after = await signInAs('windows');
+    expect(after.body.device).toMatchObject({ platform: 'ubuntu', os: 'windows' });
+    expect((await signInAs('beos')).status).toBe(400);
+    const list = await request(h.app).get('/v1/devices').set('authorization', `Bearer ${after.body.accessToken}`);
+    expect(list.body.devices[0]).toMatchObject({ id, os: 'windows' });
+    // Apps before 0.1.18 parse devices with a schema that has no `os`: it is dropped, not rejected.
+    const { os: _new, ...legacyShape } = Device.shape;
+    expect(z.object(legacyShape).safeParse(list.body.devices[0]).success).toBe(true);
+  });
+
   it('authorizes the first device only; later devices stay pending', async () => {
     const a = await signIn(h, 'alice');
     const b = await signIn(h, 'alice');

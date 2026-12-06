@@ -101,16 +101,42 @@ export interface ListCursor {
   id: string;
 }
 
+/** Ids per `IN (…)` query: well under SQLite's bound-parameter limit (999 before 3.32). */
+export const IN_CHUNK = 400;
+const COLUMN_COUNT = COLUMNS.split(',').length;
+const ROW_SLOTS = `(${Array.from({ length: COLUMN_COUNT }, () => '?').join(',')})`;
+/** Rows per multi-row INSERT, under the same parameter limit. */
+const ROWS_PER_INSERT = Math.floor(900 / COLUMN_COUNT);
+
 export function itemRepo(db: SqlDb) {
   return {
     /** Insert or replace the whole row (local capture, edits, and remote changes). */
     async put(item: ItemRow): Promise<void> {
-      await db.run(`INSERT OR REPLACE INTO items (${COLUMNS}) VALUES (${COLUMNS.split(',').map(() => '?').join(',')})`, toParams(item));
+      await db.run(`INSERT OR REPLACE INTO items (${COLUMNS}) VALUES ${ROW_SLOTS}`, toParams(item));
+    },
+
+    /** `put` for many rows, a few dozen per statement (later rows win for a repeated id). */
+    async putMany(rows: readonly ItemRow[]): Promise<void> {
+      for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
+        const part = rows.slice(i, i + ROWS_PER_INSERT);
+        await db.run(`INSERT OR REPLACE INTO items (${COLUMNS}) VALUES ${part.map(() => ROW_SLOTS).join(',')}`, part.flatMap(toParams));
+      }
     },
 
     async get(id: string): Promise<ItemRow | null> {
       const [row] = await db.query<RawRow>(`SELECT ${selectList(db)} FROM items WHERE id = ?`, [id]);
       return row ? fromRaw(row) : null;
+    },
+
+    /** The rows that exist among `ids`, by id: one query per IN_CHUNK ids (each query crosses the bridge on Android). */
+    async getMany(ids: readonly string[]): Promise<Map<string, ItemRow>> {
+      const out = new Map<string, ItemRow>();
+      for (let i = 0; i < ids.length; i += IN_CHUNK) {
+        const part = ids.slice(i, i + IN_CHUNK);
+        const rows = await db.query<RawRow>(`SELECT ${selectList(db)} FROM items WHERE id IN (${part.map(() => '?').join(',')})`, part);
+        for (const r of rows.map(fromRaw)) out.set(r.id, r);
+      }
+      return out;
     },
 
     /**
@@ -158,6 +184,20 @@ export function itemRepo(db: SqlDb) {
     async syncedIds(): Promise<string[]> {
       const rows = await db.query<{ id: string }>('SELECT id FROM items WHERE deleted = 0 AND seq IS NOT NULL');
       return rows.map((r) => r.id);
+    },
+
+    /** Id, seq and hash of every live item with one of these keyed hashes; no ciphertext is read. */
+    async liveIdsByHash(hashes: readonly string[]): Promise<Array<{ id: string; seq: number | null; contentHash: string }>> {
+      const out: Array<{ id: string; seq: number | null; contentHash: string }> = [];
+      for (let i = 0; i < hashes.length; i += IN_CHUNK) {
+        const part = hashes.slice(i, i + IN_CHUNK);
+        const rows = await db.query<{ id: string; seq: number | null; content_hash: string }>(
+          `SELECT id, seq, content_hash FROM items WHERE deleted = 0 AND content_hash IN (${part.map(() => '?').join(',')})`,
+          part,
+        );
+        for (const r of rows) out.push({ id: r.id, seq: r.seq, contentHash: r.content_hash });
+      }
+      return out;
     },
 
     /** Every live item with this keyed hash (cross-device duplicates). */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppVersion, BackupPanel, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, friendlyError, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { DesktopStatus } from '../../electron/shared/api';
 import type { Settings } from '../../electron/main/settings';
@@ -16,6 +16,7 @@ const RETENTION = [
 const PROVIDER_LABEL: Record<string, string> = {
   'xwayland-helper': 'Background helper on XWayland',
   'electron-x11': 'X11',
+  'electron-win32': 'Windows clipboard',
 };
 
 export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | null; onChanged: () => void }) {
@@ -64,13 +65,19 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
         />
       </SettingsSection>
 
+      {status?.provider === 'electron-win32' ? (
+        // Finding the focused app on Windows needs a native call; activeApp.ts is X11 only (docs/desktop.md).
+        <SettingsSection title="Excluded apps">
+          <p className="text-sm text-muted">Not available on Windows yet. Password managers that mark their copies as private (KeePass, KeePassXC, Bitwarden and others) are skipped anyway.</p>
+        </SettingsSection>
+      ) : (
       <SettingsSection title="Excluded apps" description="Copies made in these apps are never saved. One window class per line, for example keepassxc.">
         <div className="space-y-2">
           <textarea
             aria-label="Excluded apps"
             rows={3}
             defaultValue={settings.excludedApps.join('\n')}
-            onBlur={(e) => void update({ excludedApps: [...new Set(e.target.value.split('\n').map((x) => x.trim().toLowerCase()).filter(Boolean))] }).catch((err: unknown) => setMessage(String(err)))}
+            onBlur={(e) => void update({ excludedApps: [...new Set(e.target.value.split('\n').map((x) => x.trim().toLowerCase()).filter(Boolean))] }).catch((err: unknown) => setMessage(friendlyError(err)))}
             className="w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-sm"
           />
           <p className="text-xs text-muted">
@@ -79,6 +86,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
           </p>
         </div>
       </SettingsSection>
+      )}
 
       <SettingsSection title="History" description="Favorite clips are always kept.">
         <SettingRow label={<label htmlFor="retention">Keep clips for</label>}>
@@ -118,7 +126,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
                     setMessage('Super + V now opens Clipply.');
                     onChanged();
                   },
-                  (e: unknown) => setMessage(`The shortcut was not added: ${e instanceof Error ? e.message : String(e)}`),
+                  (e: unknown) => setMessage(`The shortcut was not added: ${friendlyError(e)}`),
                 )
               }
               className={buttonClass.plain}
@@ -138,7 +146,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
       <SettingsSection title="Security" description="History is encrypted on disk with XChaCha20-Poly1305. The keys live in your system keyring.">
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2.5 text-sm">
           <dt className="text-muted">Key storage</dt>
-          <dd>{status?.keyringBackend === 'gnome_libsecret' ? 'GNOME Keyring' : status?.keyringBackend}</dd>
+          <dd>{status?.keyringBackend === 'gnome_libsecret' ? 'GNOME Keyring' : status?.keyringBackend === 'dpapi' ? 'Windows (DPAPI)' : status?.keyringBackend}</dd>
           <dt className="text-muted">Clipboard access</dt>
           <dd>{(status && PROVIDER_LABEL[status.provider]) ?? status?.provider}</dd>
           <dt className="text-muted">Unreadable clips</dt>

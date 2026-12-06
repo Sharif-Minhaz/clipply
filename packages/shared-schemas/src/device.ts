@@ -2,8 +2,15 @@ import { z } from 'zod';
 
 import { B64, Id, Key32, KeyEpoch, Millis, Signature } from './primitives';
 
+/**
+ * Device family: `ubuntu` means any desktop, whatever its OS. Apps before 0.1.18 reject any other value in
+ * device lists, so new desktop systems go in `os` instead of here.
+ */
 export const DevicePlatform = z.enum(['ubuntu', 'android']);
 export type DevicePlatform = z.infer<typeof DevicePlatform>;
+/** The device's operating system. Optional: devices registered before 0.1.18 have none. */
+export const DeviceOs = z.enum(['linux', 'windows', 'macos', 'android']);
+export type DeviceOs = z.infer<typeof DeviceOs>;
 export const DeviceStatus = z.enum(['pending', 'authorized', 'revoked']);
 
 /** Public halves of the device's keys; private halves never leave OS-protected storage. */
@@ -20,6 +27,7 @@ export const RegisterDeviceRequest = z.object({
   id: Id,
   name: DeviceName,
   platform: DevicePlatform,
+  os: DeviceOs.optional(),
   appVersion: z.string().max(32),
   keys: DeviceKeys,
 });

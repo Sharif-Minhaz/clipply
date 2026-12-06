@@ -25,7 +25,7 @@ import { GNOME_BINDING, gnomeShortcutInstalled, installGnomeShortcut } from './s
 import { createTray } from './tray/tray';
 import { installUpdate } from './updater';
 import { relaunchAfterExit } from './relaunch';
-import { openVault, writeVault, type VaultState } from './vault';
+import { keyringBackend, openVault, writeVault, type VaultState } from './vault';
 import { googleSignIn } from './account/googleOAuth';
 import { downloadBlob, sessionStore, uploadBlob } from './account/transport';
 import { previewGet } from './preview';
@@ -41,7 +41,12 @@ const isWaylandSession = process.env.XDG_SESSION_TYPE === 'wayland';
 // need XWayland, so on Wayland they run in a helper process (clipboard/helper.ts, docs/desktop.md).
 const useClipboardHelper = process.platform === 'linux' && isWaylandSession && app.commandLine.getSwitchValue('ozone-platform') !== 'x11';
 
-const GLOBAL_SHORTCUT = 'Super+V';
+const DESKTOP_OS = process.platform === 'win32' ? { os: 'windows', label: 'Windows' } as const
+  : process.platform === 'darwin' ? { os: 'macos', label: 'Mac' } as const
+  : { os: 'linux', label: 'Linux' } as const;
+
+// Windows reserves Win+V for its own clipboard history.
+const GLOBAL_SHORTCUT = process.platform === 'win32' ? 'Alt+Shift+V' : 'Super+V';
 
 app.setName('Clipply');
 
@@ -75,6 +80,11 @@ async function main(): Promise<void> {
   // Absolute: APPIMAGE is the path as typed (relative when launched as ./Clipply…), and the GNOME
   // shortcut and autostart entry run from the home folder.
   const launchCommand = app.isPackaged ? [resolve(process.env.APPIMAGE ?? process.execPath)] : [process.execPath, appRoot];
+  // Electron's login items are a no-op on Linux, where the XDG autostart entry is the standard.
+  const applyAutostart = (on: boolean): void => {
+    if (process.platform === 'linux') setAutostart(on, launchCommand);
+    else app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] });
+  };
   const installShortcut = (): Promise<void> =>
     installGnomeShortcut(`${launchCommand.map((x) => `'${x.replace(/'/g, "'\\''")}'`).join(' ')} --toggle`, GNOME_BINDING);
 
@@ -174,7 +184,8 @@ async function main(): Promise<void> {
         await writeVault(safeStorage, vaultPath, vault);
         return { deviceId: vault.deviceId, keys: vault.deviceKeys };
       },
-      device: { name: hostname().slice(0, 64) || 'Ubuntu', platform: 'ubuntu', appVersion: app.getVersion() },
+      // `platform: 'ubuntu'` is the desktop family, also on Windows (see DevicePlatform); `os` says which.
+      device: { name: hostname().slice(0, 64) || DESKTOP_OS.label, platform: 'ubuntu', os: DESKTOP_OS.os, appVersion: app.getVersion() },
       getKeyring: () => vault!.keyring,
       setKeyring: async (ring) => {
         vault = { ...vault!, keyring: ring };
@@ -206,7 +217,7 @@ async function main(): Promise<void> {
         applyScreenshots,
         decodeImage,
         linkPreview: (url) => previewer.preview(url),
-        applyAutostart: (on) => setAutostart(on, launchCommand),
+        applyAutostart: (on) => applyAutostart(on),
         activeApp: activeAppClasses,
         log: log.child('core'),
       })
@@ -219,7 +230,7 @@ async function main(): Promise<void> {
   const status = async (): Promise<DesktopStatus> => ({
     vault: vaultState.status,
     ...(vaultState.status === 'error' ? { vaultError: vaultState.reason } : {}),
-    keyringBackend: safeStorage.getSelectedStorageBackend(),
+    keyringBackend: keyringBackend(safeStorage),
     provider: provider.name,
     session: isWaylandSession ? 'wayland' : process.env.XDG_SESSION_TYPE === 'x11' ? 'x11' : 'unknown',
     monitoring: core?.settings.monitoring ?? false,
@@ -281,7 +292,8 @@ async function main(): Promise<void> {
       rmSync(`${dbPath}-shm`, { force: true });
       rmSync(vaultPath, { force: true });
       rmSync(chunkDir, { recursive: true, force: true });
-      relaunchAfterExit(process.argv.slice(1));
+      if (process.platform === 'linux') relaunchAfterExit(process.argv.slice(1));
+      else app.relaunch();
       quitting = true;
       app.exit(0);
     },
@@ -331,8 +343,8 @@ async function main(): Promise<void> {
   // changes the path entirely: point autostart and the shortcut at this binary.
   // After core.start(): core.settings throws until settings are loaded.
   if (app.isPackaged) {
-    if (core?.settings.launchAtLogin) setAutostart(true, launchCommand);
-    void gnomeShortcutInstalled().then((on) => (on ? installShortcut() : undefined)).catch((error: unknown) => log.debug('shortcut refresh failed', { error }));
+    if (core?.settings.launchAtLogin) applyAutostart(true);
+    if (process.platform === 'linux') void gnomeShortcutInstalled().then((on) => (on ? installShortcut() : undefined)).catch((error: unknown) => log.debug('shortcut refresh failed', { error }));
   }
 
   const tray = createTray({

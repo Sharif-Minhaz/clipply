@@ -1,0 +1,34 @@
+<p>Clipply keeps a searchable history of what you copy and syncs it between your Android phone and your computer (Linux or Windows). Everything is encrypted on your device before it leaves, so the sync server only stores data it cannot read.</p>
+
+<p><b>Capture</b></p>
+<ul>
+<li>Text, links, rich text, code, images and files</li>
+<li>From the share sheet, the text selection menu, a Quick Settings tile, new screenshots, or the clipboard when you open the app</li>
+<li>Captures made in the background are encrypted right away and uploaded later, even if the app is not open</li>
+</ul>
+
+<p><b>Find and reuse</b></p>
+<ul>
+<li>Instant search across your whole history, including text recognized in images</li>
+<li>Filter by type, pin and favorite items</li>
+<li>Transform text before you copy it: trim, join lines, change case, format or minify JSON, remove link tracking</li>
+<li>Recognize text in images on the device (OCR), only when you ask</li>
+</ul>
+
+<p><b>Sync and privacy</b></p>
+<ul>
+<li>End-to-end encrypted with XChaCha20-Poly1305, with a separate key for each item</li>
+<li>New devices must be approved by one you already use (QR pairing), or with your recovery key</li>
+<li>Offline-first: works without a connection and syncs when it comes back</li>
+<li>Sync is optional: without an account, history stays on the phone, encrypted</li>
+<li>No ads, no analytics, no trackers</li>
+</ul>
+
+<p><b>Good to know</b></p>
+<ul>
+<li>Sync uses sign-in with a Google account, through Google Play services.</li>
+<li>Text recognition and QR scanning use Google ML Kit (on-device, through Google Play services).</li>
+<li>The desktop app for Linux and Windows is on the project's releases page.</li>
+</ul>
+
+<p>Source code, privacy policy and documentation: https://github.com/Sharif-Minhaz/clipply</p>

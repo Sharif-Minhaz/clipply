@@ -5,6 +5,7 @@ import type { StorageStats } from '@clipply/sync-engine';
 import { useClipply } from './client';
 import { formatBytes } from './time';
 import { buttonClass } from './settings';
+import { friendlyError } from './errors';
 
 const LABEL: Record<ClipKind, string> = { text: 'Text', url: 'Links', html: 'Rich text', code: 'Code', image: 'Images', file: 'Files' };
 
@@ -23,7 +24,7 @@ export function StoragePanel() {
   const clear = (kinds: ClipKind[] | undefined, what: string): void => {
     if (!window.confirm(`Delete ${what}, except favorites? This also removes them from your other devices and cannot be undone.`)) return;
     setNote(null);
-    client.clear(kinds).then((n) => setNote(`Deleted ${n} item${n === 1 ? '' : 's'}.`), (e: unknown) => setNote(e instanceof Error ? e.message : String(e)));
+    client.clear(kinds).then((n) => setNote(`Deleted ${n} item${n === 1 ? '' : 's'}.`), (e: unknown) => setNote(friendlyError(e)));
   };
 
   if (!stats) return null;
@@ -86,7 +87,7 @@ export function BackupPanel({ actions }: { actions: BackupActions }) {
       if (m) setNote(m);
       setPassphrase('');
       setConfirm('');
-    }, (e: unknown) => setNote(e instanceof Error ? e.message.replace(/^\w*Error: /, '') : String(e))).finally(() => setBusy(false));
+    }, (e: unknown) => setNote(friendlyError(e))).finally(() => setBusy(false));
   };
   const long = passphrase.length >= MIN_PASSPHRASE;
   const input = 'w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm';

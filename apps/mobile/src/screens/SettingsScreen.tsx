@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppVersion, BackupPanel, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, friendlyError, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { MobileSettings, Runtime } from '../services/runtime';
 
@@ -12,7 +12,7 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
     rt.updateSettings(patch).then((next) => {
       setS(next);
       if (patch.screenshots && !next.screenshots) setNote('Photo access was not granted, so screenshots cannot be imported.');
-    }, (e: unknown) => setNote(e instanceof Error ? e.message : String(e)));
+    }, (e: unknown) => setNote(friendlyError(e)));
   };
 
   return (

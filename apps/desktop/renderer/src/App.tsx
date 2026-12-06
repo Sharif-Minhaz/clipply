@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
 import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, ContourLines, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, RepoLink, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
+import { AddClip, AppVersion, ClipList, ContourLines, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -38,6 +38,7 @@ export function useStatus(): [DesktopStatus | null, () => void] {
 export function App() {
   const [tab, setTab] = useState<Tab>('clipboard');
   const [status, refresh] = useStatus();
+  const pendingApprovals = usePendingApprovals(window.clipply.account);
   const mainRef = useRef<HTMLElement>(null);
 
   if (status && status.vault !== 'ready') return <VaultProblem status={status} />;
@@ -61,12 +62,16 @@ export function App() {
             aria-current={tab === t ? 'page' : undefined}
             onClick={() => setTab(t)}
             className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-[0.9375rem] transition-colors ${
-              tab === t ? 'bg-brand font-semibold text-white shadow-[0_8px_24px_-10px_var(--color-clip)] ring-1 ring-clip/60' : 'text-frame-muted hover:bg-white/8 hover:text-frame-ink'
+              tab === t ? 'bg-brand font-semibold text-white shadow-[0_8px_24px_-10px_var(--color-clip)] ring-1 ring-clip/60'
+              // A device waiting for approval: the tab stands out until someone looks.
+              : t === 'devices' && pendingApprovals > 0 ? 'bg-clip/15 font-semibold text-frame-ink ring-1 ring-clip/50 hover:bg-clip/25'
+              : 'text-frame-muted hover:bg-white/8 hover:text-frame-ink'
             }`}
           >
             <Icon aria-hidden className="size-4.5" />
             {label}
             {t === 'clipboard' && status && <span className={`ml-auto rounded-full px-2 py-0.5 text-xs tabular-nums ${tab === t ? 'bg-clip font-semibold text-frame' : 'bg-white/12 font-medium text-frame-ink'}`}>{status.items}</span>}
+            {t === 'devices' && <PendingApprovalsBadge count={pendingApprovals} className="ml-auto" />}
           </button>
         ))}
         <div className="mt-auto space-y-1">

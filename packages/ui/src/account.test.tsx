@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
-import { DevicesPanel, JoinRequestBanner, type AccountClient } from './account';
+import { DevicesPanel, JoinRequestBanner, PendingApprovalsBadge, usePendingApprovals, type AccountClient } from './account';
 
 afterEach(cleanup);
 
@@ -115,6 +115,28 @@ describe('DevicesPanel', () => {
   it('explains when sync is not configured', async () => {
     render(<DevicesPanel account={fake({ configured: false })} />);
     expect(await screen.findByText(/Sync is not configured/)).toBeTruthy();
+  });
+});
+
+describe('pending approvals badge', () => {
+  function DevicesTab({ account }: { account: AccountClient }) {
+    return <button type="button">Devices<PendingApprovalsBadge count={usePendingApprovals(account)} /></button>;
+  }
+
+  it('counts waiting devices on the Devices tab and clears once they are handled', async () => {
+    const client = fake({ signedIn: true, vault: 'ready', deviceStatus: 'authorized', joinRequests: [{ id: 'p', name: 'Pixel 8' }, { id: 'q', name: 'Galaxy' }] });
+    render(<DevicesTab account={client} />);
+    expect(await screen.findByRole('button', { name: 'Devices, 2 devices wait for approval' })).toBeTruthy();
+    client.set({ joinRequests: [{ id: 'q', name: 'Galaxy' }] });
+    expect(await screen.findByRole('button', { name: 'Devices, 1 device waits for approval' })).toBeTruthy();
+    client.set({ joinRequests: [] });
+    expect(await screen.findByRole('button', { name: 'Devices' })).toBeTruthy();
+  });
+
+  it('shows nothing on a device that cannot approve yet', async () => {
+    render(<DevicesTab account={fake({ signedIn: true, vault: 'needs_enrollment', joinRequests: [{ id: 'p', name: 'Pixel 8' }] })} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('button', { name: 'Devices' })).toBeTruthy();
   });
 });
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { ClipboardPaste, Clipboard, Images, Laptop, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, ClipList, ClipplyProvider, DevicesPanel, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PageBackdrop, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
+import { AddClip, ClipList, ClipplyProvider, DevicesPanel, friendlyError, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PageBackdrop, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -44,6 +44,7 @@ function Centered({ children }: { children: ReactNode }) {
 
 function Shell({ rt }: { rt: Runtime }) {
   const [tab, setTab] = useState<Tab>('clipboard');
+  const pendingApprovals = usePendingApprovals(rt.account);
   const mainRef = useRef<HTMLElement>(null);
   return (
     <div className="relative isolate h-dvh bg-surface pt-[env(safe-area-inset-top)] text-ink">
@@ -69,10 +70,11 @@ function Shell({ rt }: { rt: Runtime }) {
             type="button"
             aria-current={tab === t ? 'page' : undefined}
             onClick={() => setTab(t)}
-            className={`flex flex-col items-center gap-0.5 rounded-2xl py-1 text-xs ${tab === t ? 'font-semibold text-accent' : ''}`}
+            className={`flex flex-col items-center gap-0.5 rounded-2xl py-1 text-xs ${tab === t || (t === 'devices' && pendingApprovals > 0) ? 'font-semibold text-accent' : ''}`}
           >
-            <span aria-hidden className={`flex h-8 w-14 items-center justify-center transition ${tab === t ? 'pad-on' : ''}`}>
-              <Icon className="size-6" />
+            <span className={`relative flex h-8 w-14 items-center justify-center transition ${tab === t ? 'pad-on' : ''}`}>
+              <Icon aria-hidden className="size-6" />
+              {t === 'devices' && <PendingApprovalsBadge count={pendingApprovals} className="absolute -top-1 right-1.5" />}
             </span>
             {label}
           </button>
@@ -92,7 +94,7 @@ function History({ rt, tab, base, empty, grid }: { rt: Runtime; tab: number; bas
   const filter: ListFilter = { ...base, ...(query ? { query } : {}), ...(kinds.length ? { kinds } : {}) };
 
   const saveClipboard = (): void => {
-    rt.captureNow().then(setToast, (e: unknown) => setToast(e instanceof Error ? e.message : String(e)));
+    rt.captureNow().then(setToast, (e: unknown) => setToast(friendlyError(e)));
     setTimeout(() => setToast(null), 2500);
   };
 

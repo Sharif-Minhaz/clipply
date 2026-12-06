@@ -143,7 +143,7 @@ export async function boot(): Promise<Runtime> {
       await saveVault(vault);
       return { deviceId: vault.deviceId, keys: vault.keys };
     },
-    device: { name: (await ClipplyNative.deviceName()).name.slice(0, 64) || 'Android', platform: 'android', appVersion },
+    device: { name: (await ClipplyNative.deviceName()).name.slice(0, 64) || 'Android', platform: 'android', os: 'android', appVersion },
     getKeyring: () => vault.keyring,
     setKeyring: async (ring) => {
       vault = { ...vault, keyring: ring };

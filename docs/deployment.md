@@ -35,6 +35,8 @@ npx vercel deploy --prebuilt --prod
 
 `JWT_SECRET`: `openssl rand -base64 48`. `CRON_SECRET`: `openssl rand -hex 24` (Vercel sends it to the daily cron at `/v1/internal/gc`, 03:17 UTC; the schedule lives in `apps/server/scripts/build-vercel.mjs`, not in `vercel.json`).
 
+The same deployment serves the static website from `apps/server/pages` (`/`, `/privacy`, `/terms`, `/support`; built by `scripts/pages.mjs`). Store listings link to `https://<app>.vercel.app/privacy`. Set `CONTACT_EMAIL` for the build (Vercel project variables apply to Git-integration builds; for `--prebuilt`, export it before `npm run build`); without it the pages send privacy and account-deletion requests to GitHub issues.
+
 ## 5. First-deploy checklist (things only a live account can prove)
 
 - [ ] `GET https://<app>.vercel.app/v1/health` → `{"ok":true}`

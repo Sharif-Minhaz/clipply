@@ -1,0 +1,1 @@
+Fixes for the splash screen and for sync.

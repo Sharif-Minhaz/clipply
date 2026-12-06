@@ -9,7 +9,7 @@ import { createSession, hash, revokeSessionByToken, rotateSession, signAccessTok
 
 export function toDevice(d: DeviceDoc): Device {
   return {
-    id: d._id, name: d.name, platform: d.platform, appVersion: d.appVersion, keys: d.keys, status: d.status,
+    id: d._id, name: d.name, platform: d.platform, ...(d.os ? { os: d.os } : {}), appVersion: d.appVersion, keys: d.keys, status: d.status,
     createdAt: d.createdAt.getTime(), lastSeenAt: d.lastSeenAt.getTime(),
     ...(d.lastSyncAt ? { lastSyncAt: d.lastSyncAt.getTime() } : {}),
   };
@@ -54,13 +54,15 @@ export function authRoutes(d: AuthDeps): Router {
       throw new HttpError(409, 'device_keys_mismatch');
     }
     if (device) {
-      await d.store.c.devices.updateOne({ _id: device._id }, { $set: { appVersion: body.device.appVersion, lastSeenAt: now } });
-      device = { ...device, appVersion: body.device.appVersion, lastSeenAt: now };
+      // `os` arrived in 0.1.18: devices registered before learn theirs on their next sign-in.
+      const os = body.device.os ? { os: body.device.os } : {};
+      await d.store.c.devices.updateOne({ _id: device._id }, { $set: { appVersion: body.device.appVersion, lastSeenAt: now, ...os } });
+      device = { ...device, appVersion: body.device.appVersion, lastSeenAt: now, ...os };
     } else {
       const hasAuthorized = (await d.store.c.devices.countDocuments({ userId: user._id, status: 'authorized' }, { limit: 1 })) > 0;
       device = {
         _id: body.device.id, userId: user._id, name: body.device.name, platform: body.device.platform,
-        appVersion: body.device.appVersion, keys: body.device.keys, status: hasAuthorized ? 'pending' : 'authorized',
+        ...(body.device.os ? { os: body.device.os } : {}), appVersion: body.device.appVersion, keys: body.device.keys, status: hasAuthorized ? 'pending' : 'authorized',
         createdAt: now, lastSeenAt: now,
       };
       await d.store.c.devices.insertOne(device);

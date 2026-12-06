@@ -55,6 +55,16 @@ Database: `clipply.db` via Electron's built-in `node:sqlite` (SQLite 3.54), crea
 
 Logs: redacted JSON lines in `<userData>/logs/main.log` (0600, rotated at 2 MB).
 
+## Windows (preview)
+
+Built as an NSIS installer on a Windows runner (docs/release.md); not yet tried by hand on a Windows machine. The code paths that differ:
+
+- **Clipboard**: `ElectronClipboardProvider` in the main process (`electron-win32`); any Windows process may read the clipboard unfocused, so there is no helper process. Password-manager copies are skipped when they carry `ExcludeClipboardContentFromMonitorProcessing` or `Clipboard Viewer Ignore`, or `CanIncludeInClipboardHistory` = 0. Files copied in Explorer come from `text/uri-list` when Chromium lists one, else from `FileNameW` (the first file only). With no X `TIMESTAMP`, an unchanged image entry is re-hashed at most every 3 s (`IMAGE_RECHECK_MS`), so a second image copied within 3 s of the first shows up a little late.
+- **Keys**: safeStorage uses DPAPI (`keyringBackend()` reports `dpapi`; `getSelectedStorageBackend` exists on Linux only).
+- **Shortcut** Alt+Shift+V (Win+V belongs to Windows' clipboard history); **autostart** through `app.setLoginItemSettings`; **updates** through electron-updater's NSIS updater, which restarts the app itself.
+- **Device**: registers as `platform: 'ubuntu'` (the desktop family; older apps reject other values) with `os: 'windows'`.
+- **Not on Windows yet**: per-app exclusions (`activeApp.ts` returns null; finding the focused app needs a native call).
+
 ## Packaging
 
 electron-builder (Phase 9) → AppImage and .deb, both auto-updated by electron-updater from GitHub Releases (AppImage replaces itself; .deb installs through a `pkexec` password prompt — verify in Phase 9). better-sqlite3 rebuilt for Electron's ABI.

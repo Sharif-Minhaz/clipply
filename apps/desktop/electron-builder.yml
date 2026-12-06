@@ -28,7 +28,20 @@ deb:
   recommends: [libappindicator3-1]
 appImage:
   artifactName: ${productName}-${version}-${arch}.AppImage
-# Writes latest-linux.yml for electron-updater. Uploading is done by scripts/release.mjs, never by
+# Built on a Windows runner (.github/workflows/release.yml). Not code-signed yet, so SmartScreen warns on
+# first run; a Microsoft Store (appx) build would be signed by the Store instead.
+win:
+  target: [nsis]
+  icon: resources/icon.png
+nsis:
+  # Per-user install: no admin prompt, and electron-updater can replace it without UAC.
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Clipply
+  artifactName: ${productName}-Setup-${version}.${ext}
+# Writes latest-linux.yml (Linux) / latest.yml (Windows) for electron-updater. Uploading is done by scripts/release.mjs, never by
 # electron-builder itself (it runs with --publish never and without a token).
 publish:
   provider: github

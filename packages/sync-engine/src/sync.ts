@@ -2,7 +2,7 @@ import { toB64 } from '@clipply/crypto';
 import { kvRepo, outboxRepo, type OutboxRow, type SqlDb } from '@clipply/database';
 import type { ApiClient } from '@clipply/api-client';
 import type { Logger } from '@clipply/logger';
-import { INLINE_BODY_MAX, MAX_PUSH_OPS, MAX_SYNC_BYTES, type BlobRef, type EncryptedItem, type PushOp, type PushResult, type ServerFeature } from '@clipply/shared-schemas';
+import { INLINE_BODY_MAX, MAX_PULL_LIMIT, MAX_PUSH_OPS, MAX_SYNC_BYTES, type BlobRef, type EncryptedItem, type PushOp, type PushResult, type ServerFeature } from '@clipply/shared-schemas';
 import type { ItemRow } from '@clipply/database';
 
 import { MAX_CAPTURE_BYTES, type ClipLibrary } from './library';
@@ -276,7 +276,8 @@ export class SyncEngine {
     for (;;) {
       let page;
       try {
-        page = await this.d.api.pull(cursor, undefined, full && cursor > 0);
+        // The largest page the server allows: fewer round trips, and each page is applied in one transaction.
+        page = await this.d.api.pull(cursor, MAX_PULL_LIMIT, full && cursor > 0);
       } catch (error) {
         if ((error as { kind?: string }).kind === 'gone') {
           // Tombstones older than our cursor were purged server-side; start over from 0.
@@ -289,17 +290,12 @@ export class SyncEngine {
         }
         throw error;
       }
-      for (const change of page.changes) {
-        if (seen && !change.deleted) seen.add(change.item.id);
-        let res = await this.d.library.applyRemote(change);
-        if (res === 'unknown_epoch') {
-          await this.d.onKeyringStale();
-          res = await this.d.library.applyRemote(change);
-          // Still unknown: stop without advancing so nothing is skipped.
-          if (res === 'unknown_epoch') throw new Error('item encrypted under a key epoch this device does not have');
-        }
-        if (res === 'applied') report.pulled++;
-      }
+      if (seen) for (const change of page.changes) if (!change.deleted) seen.add(change.item.id);
+      if (this.d.library.hasUnknownEpoch(page.changes)) await this.d.onKeyringStale();
+      const results = await this.d.library.applyRemotePage(page.changes);
+      // Still unknown: stop without advancing so nothing is skipped (applied items are idempotent next time).
+      if (results.includes('unknown_epoch')) throw new Error('item encrypted under a key epoch this device does not have');
+      report.pulled += results.filter((r) => r === 'applied').length;
       cursor = page.cursor;
       await kv.set(SYNC_CURSOR, cursor);
       if (!page.hasMore) {

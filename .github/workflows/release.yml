@@ -16,8 +16,9 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Three jobs: Linux + Android and Windows build in parallel; `publish` attests and uploads the lot.
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 60
@@ -87,12 +88,85 @@ jobs:
             | grep -q 'SHA-256 digest: a85db1c3d51077d20c3cc775b2a1942d87def0fa1ad3979e928c8f87e9ba1293' \
             || { echo "::error::APK is not signed with the Clipply release key"; exit 1; }
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-android
+          path: release/${{ github.ref_name }}/
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require a release tag
+        if: github.ref_type != 'tag' || !startsWith(github.ref_name, 'v')
+        run: |
+          echo "::error::Run this workflow on a v<version> tag, not on ${{ github.ref_type }} ${{ github.ref_name }}"
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # The server tests' mongod download is not needed to build the desktop app.
+      - run: npm ci
+        env:
+          MONGOMS_DISABLE_POSTINSTALL: '1'
+
+      - name: Write build config
+        env:
+          MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
+          MAIN_VITE_GOOGLE_CLIENT_ID: ${{ vars.MAIN_VITE_GOOGLE_CLIENT_ID }}
+          MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_SECRET }}
+        run: |
+          for k in MAIN_VITE_API_URL MAIN_VITE_GOOGLE_CLIENT_ID MAIN_VITE_GOOGLE_CLIENT_SECRET; do
+            [ -n "${!k}" ] || { echo "::error::$k is not set in the release environment (see docs/release.md)"; exit 1; }
+          done
+          printf 'MAIN_VITE_API_URL=%s\nMAIN_VITE_GOOGLE_CLIENT_ID=%s\nMAIN_VITE_GOOGLE_CLIENT_SECRET=%s\n' \
+            "$MAIN_VITE_API_URL" "$MAIN_VITE_GOOGLE_CLIENT_ID" "$MAIN_VITE_GOOGLE_CLIENT_SECRET" > apps/desktop/.env
+
+      - name: Build Windows installer
+        run: node scripts/release.mjs build windows
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: release/${{ github.ref_name }}/
+          if-no-files-found: error
+          retention-days: 3
+
+  # No secrets here, so no environment: its approval (if any) already gated the two build jobs.
+  publish:
+    needs: [build, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: release/${{ github.ref_name }}/
+          merge-multiple: true
+
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             release/${{ github.ref_name }}/*.AppImage
             release/${{ github.ref_name }}/*.deb
             release/${{ github.ref_name }}/*.apk
+            release/${{ github.ref_name }}/*.exe
 
       - name: Publish GitHub release
         run: node scripts/release.mjs upload

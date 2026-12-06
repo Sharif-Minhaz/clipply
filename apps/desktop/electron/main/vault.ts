@@ -9,7 +9,8 @@ import {
 /** The subset of Electron's async safeStorage this module needs (injected so it is testable). */
 export interface SecretStorage {
   isAsyncEncryptionAvailable(): Promise<boolean>;
-  getSelectedStorageBackend(): string;
+  /** Linux only: Electron has no such method on Windows/macOS, where the OS store is always used. */
+  getSelectedStorageBackend?(): string;
   encryptStringAsync(plain: string): Promise<Buffer>;
   decryptStringAsync(sealed: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
 }
@@ -70,9 +71,18 @@ export async function writeVault(storage: SecretStorage, path: string, vault: Lo
  * Creates one on first run. `hasEncryptedData` stops a lost vault from being replaced by a new
  * one, which would orphan the existing history.
  */
-export async function openVault(storage: SecretStorage, path: string, hasEncryptedData: boolean, newId: () => string): Promise<VaultState> {
+/** Which store seals the vault: the Linux keyring backend, or `dpapi` (Windows) / `keychain` (macOS). */
+export function keyringBackend(storage: SecretStorage, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return 'dpapi';
+  if (platform === 'darwin') return 'keychain';
+  return storage.getSelectedStorageBackend?.() ?? 'unknown';
+}
+
+export async function openVault(
+  storage: SecretStorage, path: string, hasEncryptedData: boolean, newId: () => string, platform: NodeJS.Platform = process.platform,
+): Promise<VaultState> {
   const available = await storage.isAsyncEncryptionAvailable();
-  const backend = storage.getSelectedStorageBackend();
+  const backend = keyringBackend(storage, platform);
   if (!available || backend === 'basic_text' || backend === 'unknown') {
     return { status: 'no_keyring', backend };
   }

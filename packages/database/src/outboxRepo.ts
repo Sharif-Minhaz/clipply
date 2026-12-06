@@ -1,3 +1,4 @@
+import { IN_CHUNK } from './itemRepo';
 import type { SqlDb } from './sqlDb';
 
 export type OutboxType = 'upsert' | 'delete';
@@ -74,6 +75,17 @@ export function outboxRepo(db: SqlDb) {
     async forItem(itemId: string): Promise<OutboxRow | null> {
       const [row] = await db.query<RawRow>('SELECT * FROM outbox WHERE item_id = ?', [itemId]);
       return row ? fromRaw(row) : null;
+    },
+
+    /** Which of `ids` have an op queued. */
+    async itemsWithOps(ids: readonly string[]): Promise<Set<string>> {
+      const out = new Set<string>();
+      for (let i = 0; i < ids.length; i += IN_CHUNK) {
+        const part = ids.slice(i, i + IN_CHUNK);
+        const rows = await db.query<{ item_id: string }>(`SELECT item_id FROM outbox WHERE item_id IN (${part.map(() => '?').join(',')})`, part);
+        for (const r of rows) out.add(r.item_id);
+      }
+      return out;
     },
 
     /** Drops whatever is queued for an item (used when a never-synced item is deleted). */

@@ -709,54 +709,148 @@ export class ClipLibrary {
     });
   }
 
-  /**
-   * Applies one change from a pull. Delete wins over a pending local edit. A pending local edit of a
-   * live item is left alone: its push conflicts and `resolveConflict` merges. Equal content on two
-   * ids (copied on two devices) keeps the item with the lower seq — deterministic on every device.
-   */
+  /** Applies one change from a pull; see applyRemotePage. */
   async applyRemote(change: ServerItem): Promise<RemoteApplyResult> {
+    const [result] = await this.applyRemotePage([change]);
+    return result!;
+  }
+
+  /** True when a live change in `changes` is under a key epoch this device lacks (refresh the keyring first). */
+  hasUnknownEpoch(changes: readonly ServerItem[]): boolean {
+    const keys = this.deps.keyring().keys;
+    return changes.some((c) => !c.deleted && !keys.has(c.item.keyEpoch));
+  }
+
+  /**
+   * Applies a page of pulled changes in one transaction, then indexes them and notifies listeners once.
+   * Per item: delete wins over a pending local edit. A pending local edit of a live item is left alone:
+   * its push conflicts and `resolveConflict` merges. Equal content on two ids (copied on two devices)
+   * keeps the item with the lower seq — deterministic on every device.
+   *
+   * Batched because on Android every statement crosses the WebView bridge and every COMMIT syncs to
+   * disk: a first sync of 1,200 items one transaction (and one UI refresh) at a time took minutes.
+   */
+  async applyRemotePage(changes: readonly ServerItem[]): Promise<RemoteApplyResult[]> {
+    if (changes.length === 0) return [];
     const now = this.now();
-    const id = change.deleted ? change.id : change.item.id;
-    const touched = new Set<string>([id]);
-    const result = await this.tx.transaction(async (db): Promise<RemoteApplyResult> => {
+    const ids = changes.map((c) => (c.deleted ? c.id : c.item.id));
+    // Keyed content hashes up front (meta only), so duplicates are found with one query for the page.
+    const pageHashes = new Set<string>();
+    for (const c of changes) if (!c.deleted) pageHashes.add(this.contentHashOf(c.item));
+    pageHashes.delete('');
+    /** Rows written here, to index without reading them back. */
+    const written = new Map<string, ItemRow>();
+    /** Ids changed some other way (deleted, or as the duplicate of another item): re-read for the index. */
+    const touched = new Set<string>();
+    const results = await this.tx.transaction(async (db): Promise<RemoteApplyResult[]> => {
       const items = itemRepo(db);
       const outbox = outboxRepo(db);
-      const local = await items.get(id);
-      if (change.deleted) {
-        if (!local) return 'skipped';
-        await outbox.removeForItem(id);
-        await items.markDeleted(id, now);
-        await items.purge(id);
-        return 'applied';
-      }
-      if (local && local.rev >= change.rev) return 'skipped';
-      if (await outbox.forItem(id)) return 'skipped';
-      const it = change.item;
-      if (!this.deps.keyring().keys.has(it.keyEpoch)) return 'unknown_epoch';
-
-      const row = this.rowFromServer(change.item, change.rev, change.seq, now, local);
-      await items.put(row);
-      if (row.contentHash) {
-        for (const other of await items.liveByHash(row.contentHash)) {
-          if (other.id === id) continue;
-          if (other.seq === null) {
-            await outbox.removeForItem(other.id);
-            await items.markDeleted(other.id, now);
-            await items.purge(other.id);
-          } else {
-            const loser = other.seq > change.seq ? other.id : id;
-            await items.markDeleted(loser, now);
-            await outbox.enqueue(loser, 'delete', crypto.randomUUID(), now);
-            if (loser === id) break;
-          }
-          touched.add(other.id);
+      // Whole-page reads instead of per-item ones. A duplicate cleanup below can change a later item of
+      // the page; `touched`/`written` send those back to a fresh read.
+      const locals = await items.getMany(ids);
+      const queued = await outbox.itemsWithOps(ids);
+      /** Live items by content hash (id → seq), kept current as this page is applied. */
+      const live = new Map<string, Map<string, number | null>>();
+      const hashOf = new Map<string, string>();
+      const link = (id: string, hash: string, seq: number | null): void => {
+        hashOf.set(id, hash);
+        if (!live.has(hash)) live.set(hash, new Map());
+        live.get(hash)!.set(id, seq);
+      };
+      const unlink = (id: string): void => {
+        const hash = hashOf.get(id);
+        if (hash !== undefined) live.get(hash)?.delete(id);
+        hashOf.delete(id);
+      };
+      for (const r of await items.liveIdsByHash([...pageHashes])) link(r.id, r.contentHash, r.seq);
+      // Puts are buffered into multi-row INSERTs; anything else that writes or reads items flushes first.
+      const pending: ItemRow[] = [];
+      const flush = async (): Promise<void> => {
+        if (pending.length > 0) await items.putMany(pending.splice(0));
+      };
+      const remove = async (id: string, opts: { enqueueDelete?: boolean } = {}): Promise<void> => {
+        await flush();
+        if (opts.enqueueDelete) {
+          await items.markDeleted(id, now);
+          await outbox.enqueue(id, 'delete', crypto.randomUUID(), now);
+        } else {
+          await outbox.removeForItem(id);
+          await items.markDeleted(id, now);
+          await items.purge(id);
         }
+        unlink(id);
+        written.delete(id);
+        touched.add(id);
+      };
+
+      const out: RemoteApplyResult[] = [];
+      for (const [i, change] of changes.entries()) {
+        const id = ids[i]!;
+        const stale = touched.has(id) || written.has(id);
+        if (stale) await flush();
+        const local = stale ? await items.get(id) : (locals.get(id) ?? null);
+        if (change.deleted) {
+          if (!local) out.push('skipped');
+          else {
+            await remove(id);
+            out.push('applied');
+          }
+          continue;
+        }
+        if (local && local.rev >= change.rev) {
+          out.push('skipped');
+          continue;
+        }
+        if (stale ? await outbox.forItem(id) : queued.has(id)) {
+          out.push('skipped');
+          continue;
+        }
+        const it = change.item;
+        if (!this.deps.keyring().keys.has(it.keyEpoch)) {
+          out.push('unknown_epoch');
+          continue;
+        }
+        const row = this.rowFromServer(it, change.rev, change.seq, now, local);
+        pending.push(row);
+        written.set(id, row);
+        touched.delete(id);
+        unlink(id);
+        out.push('applied');
+        if (!row.contentHash) continue;
+        let lost = false;
+        for (const [otherId, otherSeq] of [...(live.get(row.contentHash) ?? [])]) {
+          if (otherId === id) continue;
+          if (otherSeq === null) {
+            await remove(otherId);
+          } else if (otherSeq > change.seq) {
+            await remove(otherId, { enqueueDelete: true });
+          } else {
+            await remove(id, { enqueueDelete: true });
+            lost = true;
+            break;
+          }
+        }
+        if (!lost) link(id, row.contentHash, change.seq);
       }
-      return 'applied';
+      await flush();
+      return out;
     });
-    for (const t of touched) await this.reindex(t);
-    await this.dropChunks([...touched].filter((t) => !this.index.has(t) && !this.corrupt.has(t)));
-    return result;
+    for (const row of written.values()) this.indexRow(row);
+    for (const id of touched) await this.reindexQuietly(id);
+    await this.dropChunks([...written.keys(), ...touched].filter((t) => !this.index.has(t) && !this.corrupt.has(t)));
+    if (results.includes('applied')) this.emit();
+    return results;
+  }
+
+  /** An item's keyed content hash from its meta; '' when this device cannot open it. */
+  private contentHashOf(item: EncryptedItem): string {
+    if (!this.deps.keyring().keys.has(item.keyEpoch)) return '';
+    try {
+      return openMeta(unwrapDek(this.deps.keyring(), item.id, { keyEpoch: item.keyEpoch, dek: fromB64(item.dek) }), item.id, fromB64(item.meta)).contentHash;
+    } catch (error) {
+      if (!(error instanceof CryptoError)) throw error;
+      return '';
+    }
   }
 
   /**
@@ -922,10 +1016,15 @@ export class ClipLibrary {
   }
 
   private async reindex(id: string): Promise<void> {
+    await this.reindexQuietly(id);
+    this.emit();
+  }
+
+  /** Re-reads one item into the search index without notifying listeners. */
+  private async reindexQuietly(id: string): Promise<void> {
     const row = await itemRepo(this.deps.db).get(id);
     if (row && !row.deleted) this.indexRow(row);
     else this.dropEntry(id);
-    this.emit();
   }
 
   private dropEntry(id: string): void {

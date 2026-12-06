@@ -1,12 +1,13 @@
 # Releasing
 
-A release can be built in two ways. Both run the same steps from [scripts/release.mjs](../scripts/release.mjs) and produce the same files (AppImage, deb, signed APK, `latest-linux.yml`, `SHA256SUMS`).
+A release can be built in two ways. Both run the same steps from [scripts/release.mjs](../scripts/release.mjs) and produce the same Linux and Android files (AppImage, deb, signed APK, `latest-linux.yml`, `SHA256SUMS`). Only the CI path also builds the Windows installer (`Clipply-Setup-<version>.exe`, its `.blockmap`, `latest.yml`), on a Windows runner.
 
 | | CI path (normal) | Local path (fallback) |
 |---|---|---|
 | Command | `npm run publish:ci [-- patch\|minor\|major\|x.y.z]` | `npm run publish [-- patch\|minor\|major\|x.y.z]` |
 | Builds on | GitHub Actions (`.github/workflows/release.yml`) | Your machine |
 | Needs locally | `.env.release` token | `.env.release` token, `apps/*/.env`, keystore, JDK 21, Android SDK |
+| Windows installer | Yes | No (unless you run `release:build:windows` on a Windows machine) |
 | Build provenance (attestation) | Yes | No |
 
 **Nothing builds on push.** The workflow only runs when it's started on purpose (`publish:ci`, `release:dispatch`, or the **Run workflow** button). You can push unfinished work at any time.
@@ -74,15 +75,16 @@ This runs the following steps in order:
 3. **push**: pushes the branch and the tag together.
 4. **dispatch**: starts the Release workflow on that tag and prints the link to watch it.
 
-On GitHub the workflow then runs the following steps in order:
+On GitHub the workflow runs three jobs. `build` (Linux + Android, steps 1–5 below) and `windows` run in parallel; `publish` (steps 6–7) starts when both succeed.
 
 1. Refuses to run unless it was started on a `v*` tag that matches the version in `apps/desktop/package.json`.
 2. Installs Node 24 and JDK 21 (with npm and Gradle caches), then runs `npm ci`.
 3. Writes the `.env` files and keystore from the environment, failing with a clear message if any value is missing.
 4. Runs `node scripts/release.mjs build`. This includes the same checks as locally: no unsigned APK and no dev-server API URL.
 5. Checks that the APK's signing certificate is the Clipply release key (the SHA-256 digest in README.md).
-6. Creates the build provenance attestation for the AppImage, deb and APK.
-7. Runs `node scripts/release.mjs upload`: a draft release, `SHA256SUMS`, then publish.
+   The `windows` job does the same checks on `windows-latest`, writes only `apps/desktop/.env`, and runs `node scripts/release.mjs build windows` (NSIS installer, not code-signed yet, so SmartScreen warns on first run).
+6. Downloads both jobs' files and creates the build provenance attestation for the AppImage, deb, APK and exe.
+7. Runs `node scripts/release.mjs upload`: a draft release, `SHA256SUMS`, then publish. On CI it refuses to publish without the Windows files.
 
 **Without the local token** (or as an alternative to step 4 above), run `npm run release:bump && npm run release:tag && npm run release:push`. Then go to **Actions → Release → Run workflow** and set **Use workflow from** to the **tag** `v<version>`, not a branch. If you pick a branch, the workflow stops at its first step.
 
@@ -96,7 +98,9 @@ npm run publish               # same version arguments as above
 
 It needs the files you already have: `apps/mobile/android/keystore.properties` and `clipply-release.jks`, `apps/desktop/.env`, `apps/mobile/.env`, `.env.release`, JDK 21 and the Android SDK. A local release has no provenance attestation. The checksums and APK signature work exactly as before.
 
-The individual steps still work on their own: `release:bump`, `release:build` (or `:linux` / `:android`), `release:tag`, `release:push`, `release:upload`.
+The individual steps still work on their own: `release:bump`, `release:build` (or `:linux` / `:android` / `:windows`, the last on Windows only), `release:tag`, `release:push`, `release:upload`.
+
+A local release has no Windows installer. Installed Windows copies keep their version until the next CI release (their updater looks for `latest.yml`).
 
 ## Rules when both paths exist
 
@@ -126,7 +130,7 @@ For a locally built release, this reports that no attestation was found. That is
 
 ## Cost
 
-The repository is public, so standard GitHub-hosted runners are free with no minute limit. Release files are stored in GitHub Releases, not in Actions storage. If the repository is ever made private, the Free plan includes 2,000 Linux minutes a month, and provenance attestations stop working, because they need GitHub Enterprise Cloud for private repositories.
+The repository is public, so standard GitHub-hosted runners are free with no minute limit. Release files are stored in GitHub Releases, not in Actions storage. If the repository is ever made private, the Free plan includes 2,000 Linux minutes a month (Windows minutes count double), and provenance attestations stop working, because they need GitHub Enterprise Cloud for private repositories.
 
 ## Troubleshooting
 

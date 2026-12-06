@@ -6,6 +6,7 @@ export * from './components';
 export * from './viewer';
 export { IMAGE_FORMATS, type ImageType } from './imageTools';
 export * from './account';
+export * from './errors';
 export * from './storage';
 export * from './similar';
 export * from './ocrLanguages';

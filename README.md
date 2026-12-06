@@ -8,6 +8,7 @@ Copy text, links, code, rich text, images or files on one device and find them o
 |---|---|---|
 | Android 7.0+ (API 24) | `Clipply-<version>.apk` | [GitHub Releases](https://github.com/Sharif-Minhaz/clipply/releases/latest) |
 | Ubuntu / Debian (x64) | `clipply_<version>_amd64.deb` or `Clipply-<version>-x86_64.AppImage` | [GitHub Releases](https://github.com/Sharif-Minhaz/clipply/releases/latest) |
+| Windows 10/11 (x64, preview) | `Clipply-Setup-<version>.exe` | [GitHub Releases](https://github.com/Sharif-Minhaz/clipply/releases/latest) |
 
 Clipply is not on the Play Store. GitHub Releases is the only official channel. Code walkthrough: [docs/code-overview.md](docs/code-overview.md).
 
@@ -312,3 +313,9 @@ Losing the keystore forces users to uninstall to update and changes the publishe
 - [Android](docs/android.md): clipboard limits, capture entry points, battery
 - [Release](docs/release.md): CI and local release paths
 - [Roadmap](docs/development-roadmap.md)
+- Website, privacy policy, terms and support pages: [apps/server/pages](apps/server/pages), served as static files next to the API (`/`, `/privacy`, `/terms`, `/support`)
+- Store listing (IzzyOnDroid / F-Droid format): [fastlane/metadata/android](fastlane/metadata/android)
+
+## License
+
+[MIT](LICENSE)

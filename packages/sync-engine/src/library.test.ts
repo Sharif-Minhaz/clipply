@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createKeyring, fromUtf8, initCrypto, rotateKeyring, toB64, utf8, type Keyring } from '@clipply/crypto';
-import { EncryptedItem, MAX_FILE_BYTES } from '@clipply/shared-schemas';
+import { EncryptedItem, MAX_FILE_BYTES, type ServerItem } from '@clipply/shared-schemas';
 import { itemRepo, migrate, outboxRepo, type SqlDb } from '@clipply/database';
 import { openTestDb } from '@clipply/database/testing';
 
@@ -219,6 +219,53 @@ describe('ClipLibrary', () => {
     await lib.capture({ type: 'text', text: 'y' });
     expect(calls).toBe(1);
     expect(lib.hashOf({ type: 'text', text: 'x\r\n' })).toBe(lib.list({ query: 'x' })[0]?.meta.contentHash);
+  });
+});
+
+describe('pulling a page of changes', () => {
+  type LiveItem = Extract<ServerItem, { deleted: false }>;
+  /** What another device's capture looks like when it comes back from a pull. */
+  async function serverItem(source: ClipLibrary, sourceDb: SqlDb, text: string, seq: number): Promise<LiveItem> {
+    const { id } = (await source.capture({ type: 'text', text }))!;
+    const row = (await itemRepo(sourceDb).get(id))!;
+    const item = { id, encVersion: 1 as const, keyEpoch: row.keyEpoch, dek: toB64(row.dek), meta: toB64(row.meta), body: toB64(row.body!) };
+    return { deleted: false, rev: 1, seq, updatedAt: seq, item };
+  }
+
+  it('applies a whole page in one transaction with one notification, keeping dedupe and deletes', async () => {
+    const otherDb = openTestDb();
+    await migrate(otherDb);
+    const other = new ClipLibrary({ db: otherDb, keyring: () => ring, deviceId: DEVICE });
+    const thirdDb = openTestDb();
+    await migrate(thirdDb);
+    const third = new ClipLibrary({ db: thirdDb, keyring: () => ring, deviceId: DEVICE });
+    const page = [
+      await serverItem(other, otherDb, 'alpha', 1),
+      await serverItem(other, otherDb, 'beta', 2),
+      await serverItem(other, otherDb, 'gamma', 3),
+      // The same text copied on a third device: the later seq loses.
+      await serverItem(third, thirdDb, 'alpha', 4),
+    ];
+    const gone: ServerItem = { deleted: true, id: page[1]!.item.id, rev: 2, seq: 5, updatedAt: 5 };
+
+    let begins = 0;
+    const counting: SqlDb = { ...db, execute: async (sql) => ((begins += sql.startsWith('BEGIN') ? 1 : 0), db.execute(sql)) };
+    const fresh = new ClipLibrary({ db: counting, keyring: () => ring, deviceId: DEVICE });
+    let notified = 0;
+    fresh.subscribe(() => notified++);
+
+    expect(await fresh.applyRemotePage([...page, gone])).toEqual(['applied', 'applied', 'applied', 'applied', 'applied']);
+    expect(begins).toBe(1);
+    expect(notified).toBe(1);
+    expect(fresh.list().map((v) => v.preview).sort()).toEqual(['alpha', 'gamma']);
+    const loser = page[3]!.item.id;
+    expect((await outboxRepo(db).forItem(loser))?.type).toBe('delete');
+
+    // Pulled again (a retry after a lost response): nothing changes, nobody is notified.
+    expect(await fresh.applyRemotePage(page.slice(0, 1))).toEqual(['skipped']);
+    expect(notified).toBe(1);
+    expect(fresh.hasUnknownEpoch(page)).toBe(false);
+    expect(fresh.hasUnknownEpoch([{ ...page[0]!, item: { ...page[0]!.item, keyEpoch: 99 } }])).toBe(true);
   });
 });
 
