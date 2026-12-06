@@ -1,4 +1,4 @@
-import type { ClipKind } from '@clipply/shared-schemas';
+import type { ClipKind, OcrLanguage } from '@clipply/shared-schemas';
 import type { AccountStatus, ClipPage, ClipView, DeviceInfo, LinkPreview, ListFilter, ManualInput, StorageStats, UpdateState } from '@clipply/sync-engine';
 
 import type { Settings, SettingsPatch } from '../main/settings';
@@ -10,11 +10,15 @@ export const CH = {
   body: 'clips:body',
   copy: 'clips:copy',
   copyText: 'clips:copy-text',
+  copyImage: 'clips:copy-image',
   recognize: 'clips:recognize',
+  recognizeImage: 'clips:recognize-image',
   imageText: 'clips:image-text',
   similarTexts: 'clips:similar-texts',
   saveFile: 'clips:save-file',
+  saveBytes: 'clips:save-bytes',
   openUrl: 'clips:open-url',
+  openLink: 'clips:open-link',
   linkPreview: 'clips:link-preview',
   flags: 'clips:flags',
   edit: 'clips:edit',
@@ -86,11 +90,16 @@ export interface DesktopApi {
   readBody(id: string): Promise<Uint8Array>;
   copy(id: string): Promise<void>;
   copyText(text: string): Promise<void>;
-  recognizeText(id: string): Promise<string>;
+  /** PNG only: what the Linux clipboard offers other apps. */
+  copyImage(png: Uint8Array): Promise<void>;
+  recognizeText(id: string, languages?: readonly OcrLanguage[]): Promise<string>;
+  recognizeImage(png: Uint8Array, languages?: readonly OcrLanguage[]): Promise<string>;
   imageText(id: string): Promise<string | null>;
   similarTexts(): Promise<ClipView[][]>;
   saveFile(id: string): Promise<boolean>;
+  saveBytes(name: string, data: Uint8Array): Promise<boolean>;
   openUrl(id: string): Promise<void>;
+  openLink(link: string): Promise<void>;
   linkPreview(id: string): Promise<LinkPreview | null>;
   setFlags(id: string, flags: { pinned?: boolean; favorite?: boolean; title?: string }): Promise<void>;
   editText(id: string, text: string): Promise<void>;

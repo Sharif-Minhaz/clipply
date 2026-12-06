@@ -1,12 +1,12 @@
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { MIN_PASSPHRASE_LENGTH } from '@clipply/crypto';
-import { ClipKind, DeviceName, MAX_FILE_BYTES } from '@clipply/shared-schemas';
+import { ClipKind, DeviceName, MAX_FILE_BYTES, OcrLanguages } from '@clipply/shared-schemas';
 import { exportBackup, importBackup, MAX_CAPTURE_BYTES, type AccountController, type ClipLibrary, type UpdateChecker } from '@clipply/sync-engine';
 import type { Logger } from '@clipply/logger';
 
 import { CH, type DesktopStatus } from '../shared/api';
-import type { DesktopCore } from './core';
+import { isPng, type DesktopCore } from './core';
 import { SettingsPatch } from './settings';
 
 /** Structural subset of ipcMain so the guard logic is testable. */
@@ -30,6 +30,9 @@ const Upload = {
   mime: z.string().min(1).max(255),
   data: z.instanceof(Uint8Array).refine((b) => b.length > 0 && b.length <= MAX_FILE_BYTES, 'empty or too large'),
 };
+const Png = Upload.data.refine(isPng, 'not a PNG image');
+// The save dialog starts in Downloads with this name: a bare name, never a path.
+const FileName = Upload.name.refine((n) => !/[\\/\0]/.test(n) && n !== '.' && n !== '..', 'not a file name');
 const ManualInput = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: Text.min(1) }).strict(),
   z.object({ type: z.literal('image'), ...Upload }).strict(),
@@ -97,11 +100,15 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.body, z.tuple([Id]), (id) => lib().readBody(id));
   handle(CH.copy, z.tuple([Id]), (id) => core().copy(id));
   handle(CH.copyText, z.tuple([Text.min(1)]), (text) => core().copyText(text));
-  handle(CH.recognize, z.tuple([Id]), (id) => lib().recognize(id));
+  handle(CH.copyImage, z.tuple([Png]), (png) => core().copyImage(png));
+  handle(CH.recognize, z.tuple([Id, OcrLanguages.optional()]), (id, languages) => lib().recognize(id, languages));
+  handle(CH.recognizeImage, z.tuple([Png, OcrLanguages.optional()]), (png, languages) => lib().recognizeImage(png, 'image/png', languages));
   handle(CH.imageText, z.tuple([Id]), (id) => lib().readOcr(id));
   handle(CH.similarTexts, z.tuple([]), () => lib().similarTexts());
   handle(CH.saveFile, z.tuple([Id]), (id) => core().saveFile(id));
+  handle(CH.saveBytes, z.tuple([FileName, Upload.data]), (name, data) => core().saveBytes(name, data));
   handle(CH.openUrl, z.tuple([Id]), (id) => core().openUrl(id));
+  handle(CH.openLink, z.tuple([z.string().min(1).max(4096)]), (link) => core().openLink(link));
   handle(CH.linkPreview, z.tuple([Id]), (id) => core().linkPreview(id));
   handle(CH.flags, z.tuple([Id, Flags]), (id, flags) => lib().setFlags(id, flags));
   handle(CH.edit, z.tuple([Id, Text]), (id, text) => lib().editText(id, text));

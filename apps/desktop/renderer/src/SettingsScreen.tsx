@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppVersion, BackupPanel, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { DesktopStatus } from '../../electron/shared/api';
 import type { Settings } from '../../electron/main/settings';
@@ -34,11 +34,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
   if (!settings) return <div className="p-8 text-sm text-muted">Loading settings…</div>;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-7 px-8 pt-8 pb-12">
-      <header className="flex items-baseline justify-between gap-3">
-        <h1 className="px-1 text-[1.75rem] leading-tight font-bold tracking-tight text-ink">Settings</h1>
-        <span className="px-1 text-xs text-muted">Clipply <AppVersion client={window.clipply.updates} className="tabular-nums" /></span>
-      </header>
+    <Page title="Settings" aside={<>Clipply <AppVersion client={window.clipply.updates} className="tabular-nums" /></>}>
       {message && <p role="status" className="rounded-xl bg-clip/15 px-4 py-3 text-sm text-ink">{message}</p>}
 
       <SettingsSection title="Appearance">
@@ -149,6 +145,6 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
           <dd>{status?.corrupt ?? 0}</dd>
         </dl>
       </SettingsSection>
-    </div>
+    </Page>
   );
 }

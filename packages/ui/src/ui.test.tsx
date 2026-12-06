@@ -45,12 +45,16 @@ class FakeLibrary {
       readThumb: async () => null,
       readBody: async (id) => new TextEncoder().encode(this.items.find((i) => i.id === id)?.preview ?? ''),
       openUrl: vi.fn(async () => {}),
+      openLink: vi.fn(async () => {}),
+      recognizeImage: vi.fn(async () => ''),
       editText: async (id, text) => {
         this.items = this.items.map((i) => (i.id === id ? { ...i, preview: text } : i));
         emit();
       },
       copy,
       copyText: vi.fn(async () => {}),
+      copyImageTypes: ['image/png'],
+      copyImage: vi.fn(async () => {}),
       recognizeText: vi.fn(async () => ''),
       imageText: vi.fn(async () => null),
       similarTexts: async () => [],
@@ -63,6 +67,7 @@ class FakeLibrary {
         emit();
       },
       saveFile: async () => true,
+      saveBytes: async () => true,
       add: async () => ({ duplicate: false }),
       linkPreview: async () => null,
       storage: async () => ({ count: this.items.length, bytes: 0, kept: 0, byKind: {} }),
@@ -463,7 +468,7 @@ describe('keyboard, transforms and image text', () => {
     expect(recognizeText).not.toHaveBeenCalled();
     await user.click(button);
     expect(screen.getByRole('status').textContent).toContain('Scanning for text');
-    expect(recognizeText).toHaveBeenCalledWith('img');
+    expect(recognizeText).toHaveBeenCalledWith('img', undefined);
     finish('Total 9.99');
     const editor = await screen.findByDisplayValue('Total 9.99');
     await waitFor(() => expect(copyText).toHaveBeenCalledWith('Total 9.99'));
@@ -497,6 +502,59 @@ describe('keyboard, transforms and image text', () => {
     expect(await screen.findByDisplayValue('আমার সোনার বাংলা')).toBeTruthy();
     expect(copyText).toHaveBeenCalledWith('আমার সোনার বাংলা');
     expect(screen.queryByText('No text found')).toBeNull();
+  });
+
+  it('reads one image in a language picked for it, without copying; Scan again keeps that language', async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    lib.add('img', '', 'image', Date.now());
+    const copyText = vi.fn(async () => {});
+    const recognizeText = vi.fn(async (_id: string, languages?: readonly string[]) => (languages?.[0] === 'jpn' ? '合計 9.99' : 'Total'));
+    const item = lib.list().find((i) => i.id === 'img')!;
+    render(<ClipplyProvider client={{ ...lib.client(), copyText, recognizeText }}><ItemViewer item={item} onClose={() => {}} /></ClipplyProvider>);
+    const picker = await screen.findByRole('combobox', { name: 'Language to read' });
+    expect((picker as HTMLSelectElement).value).toBe('default');
+    await user.selectOptions(picker, 'Japanese');
+    expect(await screen.findByDisplayValue('合計 9.99')).toBeTruthy();
+    expect(recognizeText).toHaveBeenLastCalledWith('img', ['jpn']);
+    expect(copyText).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Scan again' }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith('合計 9.99'));
+    expect(recognizeText).toHaveBeenLastCalledWith('img', ['jpn']);
+    await user.selectOptions(picker, 'English only');
+    expect(await screen.findByDisplayValue('Total')).toBeTruthy();
+    expect(recognizeText).toHaveBeenLastCalledWith('img', []);
+    // The next image starts with the last pick.
+    cleanup();
+    render(<ClipplyProvider client={{ ...lib.client(), copyText, recognizeText }}><ItemViewer item={item} onClose={() => {}} /></ClipplyProvider>);
+    expect(((await screen.findByRole('combobox', { name: 'Language to read' })) as HTMLSelectElement).value).toBe('eng');
+  });
+
+  it('Ctrl+click opens a link card; right-click offers open, copy and details', async () => {
+    const user = userEvent.setup();
+    lib.add('u', 'https://example.com/page', 'url', Date.now());
+    const copy = vi.fn(async () => {});
+    const client = lib.client(copy);
+    const onOpen = vi.fn();
+    render(<ClipplyProvider client={client}><ClipList filter={{}} onOpen={onOpen} /></ClipplyProvider>);
+    const card = (await screen.findByText('https://example.com/page')).closest('button')!;
+    await user.keyboard('{Control>}');
+    await user.click(card);
+    await user.keyboard('{/Control}');
+    expect(client.openUrl).toHaveBeenCalledWith('u');
+    expect(copy).not.toHaveBeenCalled();
+    await user.pointer({ keys: '[MouseRight]', target: card });
+    await user.click(await screen.findByRole('menuitem', { name: 'Copy link' }));
+    expect(copy).toHaveBeenCalledWith('u');
+    expect(screen.queryByRole('menu')).toBeNull();
+    await user.pointer({ keys: '[MouseRight]', target: card });
+    await user.click(screen.getByRole('menuitem', { name: 'Details' }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'u' }));
+    await user.pointer({ keys: '[MouseRight]', target: card });
+    await user.click(screen.getByRole('menuitem', { name: 'Open in browser' }));
+    expect(client.openUrl).toHaveBeenCalledTimes(2);
   });
 
   it('the card scan button opens the image and starts copying its text at once', async () => {

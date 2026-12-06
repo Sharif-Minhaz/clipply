@@ -1,7 +1,8 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import type { ClipKind } from '@clipply/shared-schemas';
+import type { ClipKind, OcrLanguage } from '@clipply/shared-schemas';
 import type { ClipPage, ClipView, LinkPreview, ListFilter, ManualInput, StorageStats } from '@clipply/sync-engine';
 
+import type { ImageType } from './imageTools';
 import { optimistic } from './optimistic';
 
 /**
@@ -20,18 +21,31 @@ export interface ClipplyClient {
   linkPreview(id: string): Promise<LinkPreview | null>;
   /** Opens a link item in the system browser (http/https only, checked by the platform). */
   openUrl(id: string): Promise<void>;
+  /** Opens a web link in the system browser (one read from a QR code); http/https only, checked by the platform. */
+  openLink(link: string): Promise<void>;
   /** Writes the item to the OS clipboard (an explicit user action, never automatic). */
   copy(id: string): Promise<void>;
   /** Writes plain text to the OS clipboard (joined clips, recognized text); it is not captured again. */
   copyText(text: string): Promise<void>;
-  /** Recognizes the text in an image item on this device and stores it with the item; resolves with the text. */
-  recognizeText(id: string): Promise<string>;
+  /** The image types `copyImage` takes: those other apps can paste from this platform's clipboard. */
+  readonly copyImageTypes: readonly ImageType[];
+  /** Writes an image the UI made (edited or converted) to the OS clipboard; it is not captured again. */
+  copyImage(data: Uint8Array, mime: ImageType): Promise<void>;
+  /**
+   * Recognizes the text in an image item on this device and stores it with the item; resolves with the text.
+   * `languages`: what to read for this scan (English always; [] = English only); the device's setting when left out.
+   */
+  recognizeText(id: string, languages?: readonly OcrLanguage[]): Promise<string>;
+  /** Recognizes the text in a PNG the UI cut out (part of an image); nothing is stored. */
+  recognizeImage(png: Uint8Array, languages?: readonly OcrLanguage[]): Promise<string>;
   /** All text recognized in an image so far ('' = scanned, none found); null when it was never scanned. */
   imageText(id: string): Promise<string | null>;
   /** Groups of text clips that say nearly the same; the first of each is the one to keep. */
   similarTexts(): Promise<ClipView[][]>;
   /** Saves the item's contents to a file the user picks (files, images); false when cancelled. */
   saveFile(id: string): Promise<boolean>;
+  /** Saves bytes the UI made (an exported image) to a file the user picks, `name` suggested; false when cancelled. */
+  saveBytes(name: string, data: Uint8Array): Promise<boolean>;
   setFlags(id: string, flags: { pinned?: boolean; favorite?: boolean; title?: string }): Promise<void>;
   editText(id: string, text: string): Promise<void>;
   /** Adds text, an image or a file by hand. Works while clipboard watching is paused (explicit action). */

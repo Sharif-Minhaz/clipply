@@ -306,7 +306,7 @@ describe('vault', () => {
 });
 
 describe('DesktopCore + IPC', () => {
-  async function setup(activeApp?: () => Promise<string[] | null>) {
+  async function setup(activeApp?: () => Promise<string[] | null>, chooseSavePath?: (name: string) => Promise<string | null>) {
     const db = openTestDb();
     await migrate(db);
     const ring = createKeyring();
@@ -322,7 +322,7 @@ describe('DesktopCore + IPC', () => {
       db, library, provider: prov, log,
       writeClipboard: async (w) => void writes.push(w),
       openExternal: async (u) => void opened.push(u),
-      applyScreenshots: vi.fn(), applyAutostart: vi.fn(), ...(activeApp ? { activeApp } : {}),
+      applyScreenshots: vi.fn(), applyAutostart: vi.fn(), ...(activeApp ? { activeApp } : {}), ...(chooseSavePath ? { chooseSavePath } : {}),
       decodeImage: (data) => (data[0] === 0x89 ? { pixels: data, thumb: Uint8Array.of(7) } : null),
     });
     await core.start();
@@ -423,15 +423,22 @@ describe('DesktopCore + IPC', () => {
     expect(library.list().map((v) => v.preview)).toEqual(['keep me']);
   });
 
+  /** IPC handlers registered over `core`, by channel. */
+  function ipc(core: DesktopCore, library: ClipLibrary) {
+    const handlers = new Map<string, (e: { senderFrame: { url: string } | null }, ...a: unknown[]) => unknown>();
+    const ipcMain: IpcMainLike = { handle: (c, l) => void handlers.set(c, l) };
+    registerIpc({
+      ipcMain, allowedOrigin: 'file://', core: () => core, library: () => library, log,
+      status: async () => ({}) as never, installShortcut: async () => {}, hideWindow: () => {}, resetVault: async () => {}, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
+    });
+    return { handlers, call: (channel: string, ...a: unknown[]) => handlers.get(channel)!({ senderFrame: { url: 'file:///app' } }, ...a) };
+  }
+
   it('adds text, images and files by hand, even while paused, via IPC', async () => {
     const { core, library } = await setup();
     await core.updateSettings({ monitoring: false, captureImages: false });
-    const handlers = new Map<string, (e: { senderFrame: { url: string } | null }, ...a: unknown[]) => unknown>();
-    registerIpc({
-      ipcMain: { handle: (c, l) => void handlers.set(c, l) }, allowedOrigin: 'file://', core: () => core, library: () => library, log,
-      status: async () => ({}) as never, installShortcut: async () => {}, hideWindow: () => {}, resetVault: async () => {}, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
-    });
-    const add = (input: unknown) => handlers.get('clips:add')!({ senderFrame: { url: 'file:///app' } }, input);
+    const { call } = ipc(core, library);
+    const add = (input: unknown) => call('clips:add', input);
     expect(await add({ type: 'text', text: 'typed note' })).toEqual({ duplicate: false });
     expect(await add({ type: 'text', text: 'typed note' })).toEqual({ duplicate: true });
     await add({ type: 'image', name: 'a.png', mime: 'image/png', data: Uint8Array.of(0x89, 1, 2) });
@@ -444,19 +451,39 @@ describe('DesktopCore + IPC', () => {
     await expect(add({ type: 'text', text: '   ' })).rejects.toThrow(/empty/);
   });
 
+  it('copies and saves images the editor made: PNG only on the clipboard, a bare file name only', async () => {
+    const out = join(tmp, 'edited.webp');
+    const { core, library, writes } = await setup(undefined, async () => out);
+    const { call } = ipc(core, library);
+    const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1);
+    await call('clips:copy-image', png);
+    expect(writes).toEqual([{ png }]);
+    await expect(call('clips:copy-image', Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0))).rejects.toThrow(/invalid arguments/);
+    expect(await call('clips:save-bytes', 'image.webp', Uint8Array.of(1, 2, 3))).toBe(true);
+    expect([...readFileSync(out)]).toEqual([1, 2, 3]);
+    for (const name of ['../x.png', 'a/b.png', 'a\\b.png', '..', '']) await expect(call('clips:save-bytes', name, Uint8Array.of(1))).rejects.toThrow(/invalid arguments/);
+  });
+
+  it('opens only web links, such as one read from a QR code', async () => {
+    const { core, library, opened } = await setup();
+    const { call } = ipc(core, library);
+    await call('clips:open-link', ' https://example.com/a ');
+    expect(opened).toEqual(['https://example.com/a']);
+    await expect(call('clips:open-link', 'file:///etc/passwd')).rejects.toThrow(/http\(s\)/);
+    await expect(call('clips:open-link', 'javascript:alert(1)')).rejects.toThrow(/http\(s\)/);
+    expect(opened).toHaveLength(1);
+  });
+
   it('IPC rejects untrusted frames and invalid arguments', async () => {
     const { core, library } = await setup();
-    const handlers = new Map<string, (e: { senderFrame: { url: string } | null }, ...a: unknown[]) => unknown>();
-    const ipcMain: IpcMainLike = { handle: (c, l) => void handlers.set(c, l) };
-    registerIpc({
-      ipcMain, allowedOrigin: 'file://', core: () => core, library: () => library, log,
-      status: async () => ({}) as never, installShortcut: async () => {}, hideWindow: () => {}, resetVault: async () => {}, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
-    });
+    const { handlers } = ipc(core, library);
     const list = handlers.get('clips:list')!;
     await expect(list({ senderFrame: { url: 'https://evil.test' } }, {})).rejects.toThrow('untrusted sender');
     await expect(list({ senderFrame: null }, {})).rejects.toThrow('untrusted sender');
     await expect(list({ senderFrame: { url: 'file:///app/index.html' } }, { evil: 1 })).rejects.toThrow(/invalid arguments/);
     await expect(handlers.get('clips:body')!({ senderFrame: { url: 'file:///x' } }, 'not-a-uuid')).rejects.toThrow(/invalid arguments/);
+    await expect(handlers.get('clips:recognize')!({ senderFrame: { url: 'file:///x' } }, uuidv7(), ['klingon'])).rejects.toThrow(/invalid arguments/);
+    await expect(handlers.get('clips:recognize-image')!({ senderFrame: { url: 'file:///x' } }, Uint8Array.of(0xff, 0xd8, 0xff, 0, 0, 0, 0, 0, 0))).rejects.toThrow(/invalid arguments/);
     expect(await list({ senderFrame: { url: 'file:///app/index.html' } }, {})).toEqual({ items: [], total: 0 });
     await expect(handlers.get('clips:body')!({ senderFrame: { url: 'file:///x' } }, uuidv7())).rejects.toThrow(/ItemNotFoundError/);
   });

@@ -265,15 +265,23 @@ describe('text recognition', () => {
     const seen: string[] = [];
     const ocr = new ClipLibrary({
       db, keyring: () => ring, deviceId: DEVICE, now: () => clock++,
-      recognizeText: async (image, mime) => (seen.push(`${mime}:${image.length}`), '  Invoice   #42\n\n\nTotal  9.99 '),
+      recognizeText: async (image, mime, languages) => (seen.push(`${mime}:${image.length}:${languages?.join('+') ?? 'default'}`), '  Invoice   #42\n\n\nTotal  9.99 '),
     });
     const { id } = (await ocr.capture({ type: 'image', mime: 'image/png', data: Uint8Array.of(1, 2, 3) }))!;
     expect(seen).toEqual([]);
     expect(ocr.get(id)?.meta.ocr).toBeUndefined();
     expect(await ocr.recognize(id)).toBe('Invoice #42\nTotal 9.99');
-    expect(seen).toEqual(['image/png:3']);
+    expect(seen).toEqual(['image/png:3:default']);
     expect(ocr.get(id)?.meta.ocr).toBe('Invoice #42\nTotal 9.99');
     expect(ocr.list({ query: 'invoice' }).map((v) => v.id)).toEqual([id]);
+    // A language picked for one scan reaches the recognizer.
+    await ocr.recognize(id, ['jpn']);
+    expect(seen.at(-1)).toBe('image/png:3:jpn');
+    // Part of an image is read and tidied, but nothing is stored.
+    const before = ocr.list().length;
+    expect(await ocr.recognizeImage(Uint8Array.of(9), 'image/png', [])).toBe('Invoice #42\nTotal 9.99');
+    expect(seen.at(-1)).toBe('image/png:1:');
+    expect(ocr.list()).toHaveLength(before);
     const text = (await ocr.capture({ type: 'text', text: 'not an image' }))!;
     await expect(ocr.recognize(text.id)).rejects.toThrow(TypeError);
   });

@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Check, Copy, Download, ExternalLink, Maximize, Pencil, RefreshCw, Save, Scan, ScanText, Trash, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Maximize, Pencil, QrCode, RefreshCw, Save, Scan, ScanText, Trash, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ClipView } from '@clipply/sync-engine';
 
 import { useClipply } from './client';
-import { IconButton, KIND_ICON, KIND_LABEL } from './components';
+import { ActionSelect, IconButton, KIND_ICON, KIND_LABEL } from './components';
+import { ImageEditor } from './imageEditor';
+import { ImageExport } from './imageExport';
+import { decode } from './imageTools';
+import { ScanLanguagePicker, scanLanguages, useScanLanguage, type ScanLanguage } from './ocrLanguages';
+import { findQr, isWebLink } from './qr';
 import { formatBytes, formatRelative } from './time';
 import { AUTO_PREVIEW_BYTES, FilePreview, PreviewGate, previewKind } from './filePreview';
 import { RichText } from './richText';
@@ -11,13 +16,17 @@ import { TRANSFORMS, type TextTransform } from './transforms';
 
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 
+/** An outlined pill for a pane's secondary actions (Edit). */
+const pillClass = 'flex items-center gap-1.5 rounded-full px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink';
+
 /**
  * One item, full screen on phones and a centred card from `sm` up: a top bar (close, kind, title,
  * one line of details, delete), the content, and a bottom bar with the main actions. Plaintext
  * stays in memory.
  */
 /** `action: 'scan'` (images): start copying the image's text as soon as it opens. */
-export function ItemViewer({ item, onClose, deviceName, action }: { item: ClipView; onClose: () => void; deviceName?: string | undefined; action?: 'scan' | undefined }) {
+/** `onPick`: after the edited image is copied to paste somewhere (Copy & close), e.g. to hide the desktop window. */
+export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item: ClipView; onClose: () => void; deviceName?: string | undefined; action?: 'scan' | undefined; onPick?: (() => void) | undefined }) {
   const client = useClipply();
   const { meta } = item;
   const [body, setBody] = useState<Uint8Array | null>(null);
@@ -29,6 +38,10 @@ export function ItemViewer({ item, onClose, deviceName, action }: { item: ClipVi
   // A file is downloaded whole to preview it: large ones, and types with nothing to show, wait until asked.
   const isFile = meta.kind === 'file';
   const [load, setLoad] = useState(!isFile || meta.size <= AUTO_PREVIEW_BYTES);
+  // The image editor has its own Escape (and asks before throwing edits away).
+  const [editing, setEditing] = useState(false);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
 
   useEffect(() => {
     if (!load) return;
@@ -45,7 +58,7 @@ export function ItemViewer({ item, onClose, deviceName, action }: { item: ClipVi
   useEffect(() => {
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !editingRef.current) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -112,14 +125,27 @@ export function ItemViewer({ item, onClose, deviceName, action }: { item: ClipVi
           ) : !body ? (
             <div aria-busy="true" className="m-4 h-40 animate-pulse rounded-xl bg-raised" />
           ) : meta.kind === 'image' ? (
-            <ImageView id={item.id} bytes={body} mime={meta.mime} alt={meta.title ?? 'Clipboard image'} initialText={meta.ocr} scanNow={action === 'scan'} />
+            editing ? (
+              <ImageEditor
+                bytes={body}
+                mime={meta.mime}
+                onClose={() => setEditing(false)}
+                onSaved={onClose}
+                onCopied={() => {
+                  onClose();
+                  onPick?.();
+                }}
+              />
+            ) : (
+              <ImageView id={item.id} bytes={body} mime={meta.mime} alt={meta.title ?? 'Clipboard image'} initialText={meta.ocr} scanNow={action === 'scan'} onEdit={() => setEditing(true)} />
+            )
           ) : isFile ? (
             <FilePreview item={item} bytes={body} fallback={fileCard} />
           ) : (
             <TextPane id={item.id} text={new TextDecoder().decode(body)} mono={meta.kind === 'code' || meta.kind === 'html'} rich={meta.kind === 'html'} onSaved={onClose} />
           )}
         </div>
-        <footer className="flex gap-2 border-t border-line p-3">
+        {!editing && <footer className="flex gap-2 border-t border-line p-3">
             <button
               type="button"
               onClick={onClose}
@@ -142,13 +168,13 @@ export function ItemViewer({ item, onClose, deviceName, action }: { item: ClipVi
                 {label}
               </button>
             ))}
-        </footer>
+        </footer>}
       </div>
     </div>
   );
 }
 
-function ImagePane({ bytes, mime, alt, scanning }: { bytes: Uint8Array; mime: string; alt: string; scanning: boolean }) {
+function ImagePane({ bytes, mime, alt, scanning, onEdit }: { bytes: Uint8Array; mime: string; alt: string; scanning: boolean; onEdit: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
 
@@ -167,12 +193,16 @@ function ImagePane({ bytes, mime, alt, scanning }: { bytes: Uint8Array; mime: st
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 border-b border-line px-3 py-1.5 text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-1 border-b border-line px-3 py-1.5 text-xs text-muted">
         <IconButton icon={ZoomOut} label="Zoom out" onClick={() => step(-1)} />
         <span aria-live="polite" className="w-12 text-center">{zoom === 'fit' ? 'Fit' : `${Math.round(zoom * 100)}%`}</span>
         <IconButton icon={ZoomIn} label="Zoom in" onClick={() => step(1)} />
         <IconButton icon={Maximize} label="Fit to window" pressed={zoom === 'fit'} onClick={() => setZoom('fit')} />
         <IconButton icon={Scan} label="Actual size" pressed={zoom === 1} onClick={() => setZoom(1)} />
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-2 text-sm">
+          <ImageExport source={() => decode(bytes, mime)} />
+          <button type="button" onClick={onEdit} className={pillClass}><Pencil aria-hidden className="size-4" /> Edit</button>
+        </span>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
@@ -254,7 +284,7 @@ function TextPane({ id, text, mono, rich, onSaved }: { id: string; text: string;
             <button type="button" onClick={() => { setDraft(text); setEditing(false); }} className="rounded-full px-4 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
           </>
         ) : (
-          <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1.5 rounded-full px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink">
+          <button type="button" onClick={() => setEditing(true)} className={pillClass}>
             <Pencil aria-hidden className="size-4" /> Edit
           </button>
         )}
@@ -267,21 +297,16 @@ function TextPane({ id, text, mono, rich, onSaved }: { id: string; text: string;
             ))}
           </div>
         )}
-        <label className="flex min-w-0 items-center gap-1.5 rounded-full py-1 pr-1 pl-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent hover:text-ink">
-          <WandSparkles aria-hidden className="size-4 shrink-0" />
-          <select
-            aria-label="Transform text"
-            value=""
-            onChange={(e) => {
-              const t = TRANSFORMS.find((x) => x.id === e.target.value);
-              if (t) transform(t);
-            }}
-            className="min-w-0 cursor-pointer bg-transparent py-0.5 pr-1 text-ink focus:outline-none"
-          >
-            <option value="" disabled>Transform…</option>
-            {TRANSFORMS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-          </select>
-        </label>
+        <ActionSelect
+          icon={WandSparkles}
+          label="Transform text"
+          placeholder="Transform…"
+          groups={[{ options: TRANSFORMS.map((t) => ({ value: t.id, label: t.label })) }]}
+          onPick={(id) => {
+            const t = TRANSFORMS.find((x) => x.id === id);
+            if (t) transform(t);
+          }}
+        />
         {error ? <span role="alert" className="min-w-0 break-words text-danger">{error}</span> : editing && <span className="ml-auto hidden text-xs sm:inline">Ctrl+Enter to save</span>}
       </div>
       {editing ? (
@@ -311,9 +336,11 @@ function TextPane({ id, text, mono, rich, onSaved }: { id: string; text: string;
  * An image plus its text. OCR never runs by itself: "Copy text" recognizes the text on this device (a scan
  * sweeps the image meanwhile), copies it, and stores it with the item so it syncs and is searchable. The
  * text opens in an editor: changes there only affect what is copied next, the stored text stays as read.
- * "Scan again" replaces a stored result, such as one from before its language was supported.
+ * "Scan again" replaces a stored result, such as one from before its language was supported. Picking a language
+ * reads this image in it right away (English too), instead of the languages chosen in Settings; the next image
+ * starts with the same pick. A QR code in the image is read on this device and offered to open or copy.
  */
-function ImageView({ id, bytes, mime, alt, initialText, scanNow }: { id: string; bytes: Uint8Array; mime: string; alt: string; initialText: string | undefined; scanNow: boolean }) {
+function ImageView({ id, bytes, mime, alt, initialText, scanNow, onEdit }: { id: string; bytes: Uint8Array; mime: string; alt: string; initialText: string | undefined; scanNow: boolean; onEdit: () => void }) {
   const client = useClipply();
   const [text, setText] = useState(initialText);
   const [draft, setDraft] = useState(initialText ?? '');
@@ -341,16 +368,34 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow }: { id: string;
     };
   }, [client, id, initialText]);
 
+  const [language, setLanguage] = useScanLanguage();
+  const scan = async (choice: ScanLanguage = language): Promise<string> => {
+    setScanning(true);
+    try {
+      const t = await client.recognizeText(id, scanLanguages(choice));
+      setText(t);
+      setDraft(t);
+      return t;
+    } finally {
+      setScanning(false);
+    }
+  };
+  // Picking a language reads the image in it at once; nothing is copied.
+  const pickLanguage = async (choice: ScanLanguage): Promise<void> => {
+    setLanguage(choice);
+    setError(null);
+    try {
+      await scan(choice);
+      setShown(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const copyText = async (rescan = false): Promise<void> => {
     setError(null);
     try {
-      let t = draft;
-      if (rescan || text === undefined) {
-        setScanning(true);
-        t = await client.recognizeText(id).finally(() => setScanning(false));
-        setText(t);
-        setDraft(t);
-      }
+      const t = rescan || text === undefined ? await scan() : draft;
       setShown(true);
       if (!t.trim()) return;
       await client.copyText(t);
@@ -371,12 +416,14 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow }: { id: string;
   const open = shown && !!text;
   return (
     <>
-      <ImagePane bytes={bytes} mime={mime} alt={alt} scanning={scanning} />
+      <ImagePane bytes={bytes} mime={mime} alt={alt} scanning={scanning} onEdit={onEdit} />
+      <QrBar bytes={bytes} mime={mime} />
       <section aria-label="Text in image" className="flex max-h-[45vh] shrink-0 flex-col border-t border-line text-sm">
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-muted">
           <ScanText aria-hidden className="size-4 shrink-0" />
           <span className="font-semibold text-ink">Text in image</span>
           <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+            <ScanLanguagePicker value={language} disabled={scanning} onChange={(v) => void pickLanguage(v)} />
             {text === '' && !scanning && <span>No text found</span>}
             {text !== undefined && (
               <button type="button" onClick={() => void copyText(true)} disabled={scanning} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink disabled:opacity-50">
@@ -415,5 +462,49 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow }: { id: string;
         )}
       </section>
     </>
+  );
+}
+
+/** The QR code in an image, if any: its text, with Open for a web link and Copy. Nothing shows while there is none. */
+function QrBar({ bytes, mime }: { bytes: Uint8Array; mime: string }) {
+  const client = useClipply();
+  const [code, setCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void findQr(bytes, mime).then((c) => alive && setCode(c));
+    return () => {
+      alive = false;
+    };
+  }, [bytes, mime]);
+  if (!code) return null;
+  const run = (fn: () => Promise<void>) => (): void => {
+    setError(null);
+    fn().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
+  return (
+    <section aria-label="QR code" className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-sm text-muted">
+      <QrCode aria-hidden className="size-4 shrink-0" />
+      <span className="font-semibold text-ink">QR code</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink" title={code}>{code}</span>
+      {isWebLink(code) && (
+        <button type="button" onClick={run(() => client.openLink(code))} className={pillClass}>
+          <ExternalLink aria-hidden className="size-4" /> Open
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={run(async () => {
+          await client.copyText(code);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1200);
+        })}
+        className={pillClass}
+      >
+        {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />} {copied ? 'Copied' : 'Copy'}
+      </button>
+      {error && <span role="alert" className="w-full break-words text-danger">{error}</span>}
+    </section>
   );
 }

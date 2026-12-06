@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowUp, Check, CheckSquare, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { ArrowUp, Check, CheckSquare, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, ExternalLink, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 import { htmlToText } from '@clipply/sync-engine/html';
 
 import { useClipply } from './client';
 import { isPendingId } from './optimistic';
-import { useClipList, useLinkPreview, useThumbUrl } from './hooks';
+import { useClipList, useLinkPreview, useLongPress, useThumbUrl } from './hooks';
+import { MenuSheet } from './menuSheet';
 import { formatBytes, formatRelative } from './time';
 
 export const KIND_LABEL: Record<ClipKind, string> = {
@@ -28,8 +29,8 @@ export const KIND_ICON: Record<ClipKind, ComponentType<LucideProps>> = {
 /** `shortcut`: key hint shown in the empty field (desktop), e.g. "Ctrl F". */
 export function SearchBar({ value, onChange, inputRef, shortcut }: { value: string; onChange: (v: string) => void; inputRef?: React.Ref<HTMLInputElement>; shortcut?: string | undefined }) {
   return (
-    <label className="flex items-center gap-2.5 rounded-full bg-raised px-5 py-3 shadow-card ring-1 ring-line/60 focus-within:ring-2 focus-within:ring-accent in-data-hero:gap-2 in-data-hero:bg-white/12 in-data-hero:px-3.5 in-data-hero:py-2 in-data-hero:shadow-none in-data-hero:ring-white/20 in-data-hero:backdrop-blur in-data-hero:focus-within:ring-white/70">
-      <Search aria-hidden className="size-5 shrink-0 text-accent in-data-hero:size-4.5 in-data-hero:text-white/80" />
+    <label className="flex items-center gap-2 rounded-full bg-raised px-4 py-2 shadow-card ring-1 ring-line/60 focus-within:ring-2 focus-within:ring-accent in-data-hero:gap-2 in-data-hero:bg-white/12 in-data-hero:px-3.5 in-data-hero:py-2 in-data-hero:shadow-none in-data-hero:ring-white/20 in-data-hero:backdrop-blur in-data-hero:focus-within:ring-white/70">
+      <Search aria-hidden className="size-4.5 shrink-0 text-accent in-data-hero:size-4.5 in-data-hero:text-white/80" />
       <input
         ref={inputRef}
         type="search"
@@ -62,7 +63,7 @@ export function KindFilter({ value, onChange, options }: { value: readonly ClipK
   const toggle = (kind: ClipKind): void =>
     onChange(value.includes(kind) ? value.filter((k) => k !== kind) : [...value, kind]);
   return (
-    <div role="group" aria-label="Filter by type" className="grid grid-cols-6 gap-2 sm:flex sm:flex-wrap in-data-hero:gap-1.5">
+    <div role="group" aria-label="Filter by type" className="grid grid-cols-6 gap-1.5 sm:flex sm:flex-wrap in-data-hero:gap-1.5">
       {(options ?? (Object.keys(KIND_LABEL) as ClipKind[])).map((kind) => {
         const on = value.includes(kind);
         const Icon = KIND_ICON[kind];
@@ -74,7 +75,7 @@ export function KindFilter({ value, onChange, options }: { value: readonly ClipK
             title={KIND_LABEL[kind]}
             onClick={() => toggle(kind)}
             style={{ '--kind': `var(--color-kind-${kind})` } as CSSProperties}
-            className={`flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm ring-1 transition in-data-hero:py-1.5 in-data-hero:shadow-none ${
+            className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm ring-1 transition in-data-hero:py-1 in-data-hero:shadow-none ${
               on
                 ? 'bg-[color-mix(in_srgb,var(--kind)_14%,var(--color-raised))] font-semibold text-kind-strong shadow-card ring-2 ring-(--kind)/70 in-data-hero:bg-white in-data-hero:text-strip in-data-hero:ring-white'
                 : 'bg-raised font-medium text-ink shadow-card ring-line/60 hover:ring-(--kind)/50 in-data-hero:bg-white/10 in-data-hero:text-white in-data-hero:ring-white/15 in-data-hero:hover:bg-white/20'
@@ -112,13 +113,13 @@ export function SearchStrip(props: {
       {...(props.hero ? { 'data-hero': '' } : {})}
       className={`sticky z-10 ${
         props.hero
-          ? `isolate rounded-b-3xl bg-hero px-3 pt-3 pb-3 text-white shadow-[0_12px_24px_-14px_rgb(8_40_48/0.7)] ${props.heading ? '-top-12' : 'top-0'}`
-          : 'top-0 px-6 pt-5 pb-3 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:-bottom-5 before:-z-10 before:veil'
+          ? `isolate rounded-b-3xl bg-hero px-3 pt-2 pb-2.5 text-white shadow-[0_12px_24px_-14px_rgb(8_40_48/0.7)] ${props.heading ? '-top-10' : 'top-0'}`
+          : 'top-0 px-6 pt-4 pb-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:-bottom-5 before:-z-10 before:veil'
       }`}
     >
-      <div className={`mx-auto max-w-3xl ${props.hero ? 'space-y-2.5' : 'space-y-3'}`}>
-        {/* h-9 + the pt-3 above = the 3rem the hero header sticks above the top (-top-12). */}
-        {props.heading && <div className="flex h-9 items-center">{props.heading}</div>}
+      <div className={`mx-auto max-w-3xl space-y-2`}>
+        {/* h-8 + the pt-2 above = the 2.5rem the hero header sticks above the top (-top-10). */}
+        {props.heading && <div className="flex h-8 items-center">{props.heading}</div>}
         <div className="flex gap-2">
           <div className="min-w-0 flex-1"><SearchBar value={props.query} onChange={props.onQuery} shortcut={props.searchShortcut} {...(props.inputRef ? { inputRef: props.inputRef } : {})} /></div>
           {props.action}
@@ -155,6 +156,10 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
   const fav = isFavorite(meta);
   // Shown optimistically while the add is still being stored; nothing to act on yet.
   const pending = isPendingId(item.id);
+  // A link: Ctrl+click opens it, holding (phones) or right-clicking offers open, copy and details.
+  const isLink = meta.kind === 'url' && !onSelect && !pending;
+  const [menu, setMenu] = useState(false);
+  const hold = useLongPress(() => setMenu(true));
   // Files cannot go on the clipboard, so their primary action is Save.
   const primary = async (): Promise<void> => {
     if (isFile) return void (await client.saveFile(item.id));
@@ -178,6 +183,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
   };
   // `detail` is 0 when Enter/Space (not a pointer) clicked the button.
   const pick = (e: MouseEvent<HTMLButtonElement>): void => {
+    if (isLink && (e.ctrlKey || e.metaKey)) return void act(() => client.openUrl(item.id))();
     const byKeyboard = e.detail === 0;
     void act(async () => {
       await primary();
@@ -189,7 +195,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
     <article
       aria-label={`${KIND_LABEL[meta.kind]} item`}
       style={{ '--kind': `var(--color-kind-${meta.kind})` } as CSSProperties}
-      className={`@container relative isolate grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-2xl bg-raised py-3.5 pr-4 pl-5 ring-1 transition-shadow max-sm:gap-x-2.5 max-sm:gap-y-1 max-sm:py-2.5 max-sm:pr-2.5 max-sm:pl-4 ${
+      className={`@container relative isolate grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-2xl bg-raised py-2.5 pr-3 pl-4 ring-1 transition-shadow max-sm:gap-x-2.5 max-sm:py-2 max-sm:pr-2.5 max-sm:pl-3.5 ${
         selected ? 'ring-2 ring-accent' : 'shadow-card ring-line/50 hover:shadow-card-hover hover:ring-(--kind)/30'
       }`}
     >
@@ -197,8 +203,8 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
       <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit] bg-[linear-gradient(90deg,color-mix(in_srgb,var(--kind)_7%,transparent),transparent_7rem)]">
         <span className="absolute inset-y-0 left-0 w-1.5 bg-linear-to-b from-(--kind) to-[color-mix(in_srgb,var(--kind)_60%,var(--color-raised))] max-sm:w-1" />
       </span>
-      <span aria-hidden className="flex size-10 items-center justify-center self-start rounded-xl bg-linear-to-br from-(--kind)/18 to-(--kind)/8 text-(--kind) max-sm:size-8 max-sm:rounded-lg sm:row-span-3 sm:size-12 sm:rounded-2xl">
-        <KindIcon className="size-5 max-sm:size-4" />
+      <span aria-hidden className="flex size-10 items-center justify-center self-start rounded-xl bg-linear-to-br from-(--kind)/18 to-(--kind)/8 text-(--kind) max-sm:size-7 max-sm:rounded-lg sm:row-span-3">
+        <KindIcon className="size-4.5 max-sm:size-4" />
       </span>
       {/* Sized by the card, not the window (a narrow desktop window still has its sidebar): with a device name and no room, the time gets its own line. */}
       <header className="flex min-w-0 items-center gap-2 text-xs text-muted">
@@ -233,28 +239,29 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
         onClick={onSelect ?? pick}
         disabled={(busy || pending) && !onSelect}
         {...(onSelect ? { 'aria-pressed': !!selected } : {})}
-        title={onSelect ? undefined : isFile ? 'Click to save' : 'Click to copy'}
+        title={onSelect ? undefined : isFile ? 'Click to save' : isLink ? 'Click to copy, Ctrl+click to open' : 'Click to copy'}
         aria-label={`${onSelect ? 'Select' : isFile ? 'Save' : 'Copy'} ${KIND_LABEL[meta.kind].toLowerCase()} item`}
-        className="col-span-2 block w-full min-w-0 cursor-pointer scroll-mt-48 scroll-mb-6 rounded-lg py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-default sm:col-span-1 sm:col-start-2"
+        {...(isLink ? hold : {})}
+        className="col-span-2 block w-full min-w-0 cursor-pointer scroll-mt-40 scroll-mb-6 rounded-lg py-0.5 text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-default pointer-coarse:select-none sm:col-span-1 sm:col-start-2"
       >
         {meta.kind === 'image' ? (
           thumb ? (
-            <img src={thumb} alt={meta.title ?? 'Clipboard image'} className="max-h-48 rounded-lg border border-line object-contain max-sm:max-h-36" />
+            <img src={thumb} alt={meta.title ?? 'Clipboard image'} className="max-h-36 rounded-lg border border-line object-contain max-sm:max-h-28" />
           ) : (
-            <div className="flex h-24 items-center justify-center rounded-lg bg-surface text-sm text-muted">Image</div>
+            <div className="flex h-20 items-center justify-center rounded-lg bg-surface text-sm text-muted">Image</div>
           )
         ) : meta.kind === 'url' ? (
-          <div className="space-y-2">
-            <p className="line-clamp-2 break-words text-[1.0625rem] leading-relaxed text-(--kind) max-sm:text-[0.9375rem] max-sm:leading-snug underline decoration-(--kind)/40 underline-offset-2">{item.preview}</p>
+          <div className="space-y-1.5">
+            <p className="line-clamp-2 break-words text-sm leading-snug text-(--kind) underline decoration-(--kind)/40 underline-offset-2">{item.preview}</p>
             {(link.imageUrl || link.title) && (
               <div className="overflow-hidden rounded-lg border border-line bg-surface">
-                {link.imageUrl && <img src={link.imageUrl} alt="" loading="lazy" className="max-h-56 w-full object-cover" />}
-                {link.title && <p className="line-clamp-2 px-3 py-2 text-sm font-semibold text-ink">{link.title}</p>}
+                {link.imageUrl && <img src={link.imageUrl} alt="" loading="lazy" className="max-h-40 w-full object-cover" />}
+                {link.title && <p className="line-clamp-2 px-3 py-1.5 text-sm font-semibold text-ink">{link.title}</p>}
               </div>
             )}
           </div>
         ) : (
-          <p className={`line-clamp-4 break-words whitespace-pre-wrap text-ink max-sm:line-clamp-3 ${meta.kind === 'code' ? 'font-mono text-[0.84rem] leading-relaxed max-sm:text-[0.78rem] max-sm:leading-normal' : 'text-[1.0625rem] leading-relaxed max-sm:text-[0.9375rem] max-sm:leading-snug'}`}>
+          <p className={`line-clamp-3 break-words whitespace-pre-wrap text-ink ${meta.kind === 'code' ? 'font-mono text-[0.8125rem] leading-normal max-sm:text-[0.78rem]' : 'text-sm leading-snug'}`}>
             {item.preview}
           </p>
         )}
@@ -269,12 +276,24 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
           type="button"
           disabled={busy}
           onClick={pick}
-          className="ml-auto flex items-center gap-1.5 rounded-full bg-(--kind)/12 px-5 py-2 text-sm font-semibold max-sm:gap-1 max-sm:px-3.5 max-sm:py-1.5 max-sm:text-[0.8125rem] text-kind-strong transition-colors hover:bg-(--kind)/20 disabled:opacity-50"
+          className="ml-auto flex items-center gap-1.5 rounded-full bg-(--kind)/12 px-4 py-1.5 text-sm font-semibold max-sm:gap-1 max-sm:px-3.5 max-sm:py-1.5 max-sm:text-[0.8125rem] text-kind-strong transition-colors hover:bg-(--kind)/20 disabled:opacity-50"
         >
           {isFile ? <Download aria-hidden className="size-4 max-sm:size-3.5" /> : <Copy aria-hidden className="size-4 max-sm:size-3.5" />}
           {isFile ? 'Save' : 'Copy'}
         </button>
       </footer>}
+      {menu && (
+        <MenuSheet
+          title={item.preview}
+          mono
+          onClose={() => setMenu(false)}
+          items={[
+            { label: 'Open in browser', icon: ExternalLink, run: () => void act(() => client.openUrl(item.id))() },
+            { label: 'Copy link', icon: Copy, run: () => void act(primary)() },
+            ...(onOpen ? [{ label: 'Details', icon: Maximize2, run: () => onOpen(item) }] : []),
+          ]}
+        />
+      )}
     </article>
   );
 }
@@ -326,12 +345,43 @@ export function IconButton(props: {
       onClick={props.onClick}
       disabled={props.disabled}
       {...(props.pressed !== undefined ? { 'aria-pressed': props.pressed } : {})}
-      className={`flex size-9 items-center justify-center transition-colors max-sm:size-8 disabled:opacity-50 ${props.tile ? 'rounded-xl bg-surface hover:bg-accent/12' : 'rounded-full hover:bg-surface'} ${
+      className={`flex size-8 items-center justify-center transition-colors disabled:opacity-50 ${props.tile ? 'rounded-xl bg-surface hover:bg-accent/12' : 'rounded-full hover:bg-surface'} ${
         props.danger ? 'text-muted hover:text-danger' : props.pressed ? 'text-accent' : 'text-muted hover:text-ink'
       }`}
     >
-      <Icon aria-hidden className={`size-4.5 max-sm:size-4 ${props.pressed ? 'fill-current' : ''}`} />
+      <Icon aria-hidden className={`size-4 ${props.pressed ? 'fill-current' : ''}`} />
     </button>
+  );
+}
+
+/**
+ * A pill-shaped native select that runs an action when picked, then shows its placeholder again ("Transform…", "Export…").
+ * With `value` it keeps showing the current choice instead (the language of a text scan).
+ */
+export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, disabled, value }: {
+  icon: ComponentType<LucideProps>;
+  label: string;
+  placeholder?: string;
+  value?: string;
+  groups: ReadonlyArray<{ label?: string; options: ReadonlyArray<{ value: string; label: string }> }>;
+  onPick: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const options = (list: ReadonlyArray<{ value: string; label: string }>): ReactNode => list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>);
+  return (
+    <label className="flex min-w-0 items-center gap-1.5 rounded-full py-1 pr-1 pl-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent hover:text-ink">
+      <Icon aria-hidden className="size-4 shrink-0" />
+      <select
+        aria-label={label}
+        value={value ?? ''}
+        disabled={disabled}
+        onChange={(e) => onPick(e.target.value)}
+        className="min-w-0 cursor-pointer bg-transparent py-0.5 pr-1 text-ink focus:outline-none disabled:opacity-50"
+      >
+        {value === undefined && <option value="" disabled>{placeholder}</option>}
+        {groups.map((g, i) => (g.label ? <optgroup key={g.label} label={g.label}>{options(g.options)}</optgroup> : <Fragment key={i}>{options(g.options)}</Fragment>))}
+      </select>
+    </label>
   );
 }
 
@@ -395,11 +445,11 @@ export function ClipList(props: {
     return (
       <div aria-busy="true" className="space-y-2">
         {layout === 'grid' ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {[0, 1, 2, 3].map((i) => <div key={i} className="aspect-square animate-pulse rounded-2xl bg-raised" />)}
           </div>
         ) : (
-          [0, 1, 2].map((i) => <div key={i} className="h-28 animate-pulse rounded-2xl bg-raised" />)
+          [0, 1, 2].map((i) => <div key={i} className="h-20 animate-pulse rounded-2xl bg-raised" />)
         )}
       </div>
     );
@@ -433,7 +483,7 @@ export function ClipList(props: {
   };
   return (
     <div ref={listRef} className="space-y-2" onKeyDown={(e) => moveFocus(e, layout === 'grid')}>
-      <div role="toolbar" aria-label="Selection" className="flex min-h-9 flex-wrap items-center gap-1 text-sm text-muted">
+      <div role="toolbar" aria-label="Selection" className="flex min-h-8 flex-wrap items-center gap-1 text-sm text-muted">
         {selected ? (
           <>
             <span className="mr-auto font-semibold text-ink">{visible.length} selected</span>
@@ -453,12 +503,12 @@ export function ClipList(props: {
         ) : (
           <>
             <span className="px-1 text-xs tabular-nums">{total} {total === 1 ? 'clip' : 'clips'}</span>
-            <button type="button" onClick={() => setSelected(new Set())} className="ml-auto rounded-full px-3 py-1.5 font-medium text-accent hover:bg-accent/10">Select</button>
+            <button type="button" onClick={() => setSelected(new Set())} className="ml-auto rounded-full px-3 py-1 font-medium text-accent hover:bg-accent/10">Select</button>
           </>
         )}
       </div>
       {layout === 'grid' ? (
-        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {items.map((item) => (
             <li key={item.id}>
               <MediaTile item={item} now={now} deviceName={deviceNames[item.meta.originDeviceId]} onOpen={onOpen} {...(selected ? { selected: selected.has(item.id), onSelect: () => toggle(item.id) } : {})} />
@@ -466,7 +516,7 @@ export function ClipList(props: {
           ))}
         </ul>
       ) : (
-        <ul className="space-y-3 max-sm:space-y-2.5">
+        <ul className="space-y-2">
           {items.map((item) => (
             <li key={item.id}>
               <ClipCard
@@ -478,7 +528,7 @@ export function ClipList(props: {
         </ul>
       )}
       {pages > 1 && (
-        <nav aria-label="Pages" className="flex flex-wrap items-center justify-center gap-2 pt-3 text-sm text-muted">
+        <nav aria-label="Pages" className="flex flex-wrap items-center justify-center gap-2 pt-2 text-sm text-muted">
           <button type="button" disabled={page === 0} onClick={() => goTo(page - 1)} className="flex items-center gap-1 rounded-full bg-raised py-1.5 pr-3.5 pl-2.5 font-medium ring-1 ring-line hover:text-ink disabled:opacity-40">
             <ChevronLeft aria-hidden className="size-4" /> Previous
           </button>
@@ -555,7 +605,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
             </span>
           )}
         </div>
-        <div className="space-y-0.5 px-3 pt-2">
+        <div className="space-y-0.5 px-2.5 pt-1.5">
           <p className="truncate text-sm font-semibold text-ink">{name}</p>
           <p className="truncate text-xs text-muted">
             {pending ? (
@@ -574,7 +624,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
           {selected ? <CheckSquare className="size-4 text-accent" /> : <Square className="size-4 text-muted" />}
         </span>
       ) : pending ? (
-        <div aria-hidden className="h-10" />
+        <div aria-hidden className="h-9" />
       ) : (
         <footer className="flex items-center gap-0.5 px-1 pb-1">
           {!isFile && <IconButton icon={Copy} label="Copy" disabled={busy} onClick={() => void copy()} />}

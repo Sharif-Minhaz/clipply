@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppVersion, BackupPanel, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { MobileSettings, Runtime } from '../services/runtime';
 
@@ -16,11 +16,7 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
   };
 
   return (
-    <div className="space-y-6 px-4 pt-6 pb-10">
-      <header className="flex items-baseline justify-between gap-3">
-        <h1 className="px-1 text-[1.75rem] leading-tight font-bold tracking-tight text-ink">Settings</h1>
-        <span className="px-1 text-xs text-muted">Clipply <AppVersion client={rt.updates} className="tabular-nums" /></span>
-      </header>
+    <Page title="Settings" aside={<>Clipply <AppVersion client={rt.updates} className="tabular-nums" /></>}>
       {note && <p role="status" className="rounded-xl bg-clip/15 px-4 py-3 text-sm">{note}</p>}
       <SettingsSection title="Appearance">
         <SettingRow label="Theme"><ThemeSwitcher /></SettingRow>
@@ -63,6 +59,6 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
           devices arrive when you open the app.
         </p>
       </SettingsSection>
-    </div>
+    </Page>
   );
 }

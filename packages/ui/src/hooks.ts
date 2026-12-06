@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
 import { useClipply } from './client';
@@ -96,4 +96,66 @@ export function useThumbUrl(id: string, enabled: boolean): string | null {
   }, [client, id, enabled]);
 
   return url;
+}
+
+/** A per-device choice kept in local storage (not synced); `fallback` when unset, unknown or storage is blocked. */
+export function useStoredChoice<T extends string>(key: string, options: readonly T[], fallback: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const v = localStorage.getItem(key);
+      return options.find((o) => o === v) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const choose = (v: T): void => {
+    setValue(v);
+    try {
+      localStorage.setItem(key, v);
+    } catch {
+      // Storage blocked: the choice still holds until the app restarts.
+    }
+  };
+  return [value, choose];
+}
+
+/**
+ * Touch-and-hold (half a second, finger still) or a right-click calls `onLongPress`. The click that ends a hold is
+ * swallowed, so holding a card does not also copy it.
+ */
+export function useLongPress(onLongPress: () => void) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const held = useRef(false);
+  const cancel = (): void => {
+    clearTimeout(timer.current);
+    start.current = null;
+  };
+  return {
+    onPointerDown: (e: ReactPointerEvent) => {
+      held.current = false;
+      if (e.pointerType !== 'touch') return;
+      start.current = { x: e.clientX, y: e.clientY };
+      timer.current = setTimeout(() => {
+        held.current = true;
+        onLongPress();
+      }, 500);
+    },
+    onPointerMove: (e: ReactPointerEvent) => {
+      const s = start.current;
+      if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) cancel();
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onContextMenu: (e: ReactMouseEvent) => {
+      e.preventDefault();
+      onLongPress();
+    },
+    onClickCapture: (e: ReactMouseEvent) => {
+      if (!held.current) return;
+      held.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  };
 }

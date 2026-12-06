@@ -3,7 +3,7 @@ import {
   unwrapDek, utf8, wrapDek, type Keyring,
 } from '@clipply/crypto';
 import { itemRepo, outboxRepo, Transactor, type ChunkRef, type ItemRow, type SqlDb } from '@clipply/database';
-import { CHUNK_BYTES, MAX_CONTENT_BYTES, MAX_FILE_BYTES, type ClipKind, type EncryptedItem, type ItemMeta, type ServerItem } from '@clipply/shared-schemas';
+import { CHUNK_BYTES, MAX_CONTENT_BYTES, MAX_FILE_BYTES, type ClipKind, type EncryptedItem, type ItemMeta, type OcrLanguage, type ServerItem } from '@clipply/shared-schemas';
 
 import { chunkCount, type ChunkStore } from './chunks';
 import { classifyText, normalizeText, uuidv7 } from './content';
@@ -86,8 +86,11 @@ export interface LibraryDeps {
   fetchBlob?: (id: string, chunk?: number) => Promise<Uint8Array>;
   /** Where large bodies are kept; without it nothing over MAX_CAPTURE_BYTES can be stored. */
   chunks?: ChunkStore;
-  /** On-device text recognition (OCR) for images, run only when the user asks (`recognize`). */
-  recognizeText?: (image: Uint8Array, mime: string) => Promise<string>;
+  /**
+   * On-device text recognition (OCR) for images, run only when the user asks (`recognize`).
+   * `languages`: read these (English is always read) for this scan only; without it, the device's setting.
+   */
+  recognizeText?: (image: Uint8Array, mime: string, languages?: readonly OcrLanguage[]) => Promise<string>;
 }
 
 /**
@@ -390,11 +393,11 @@ export class ClipLibrary {
    * stores it with the item, so it syncs and becomes searchable. Resolves with all of the text ('' = none);
    * the stored copy is cut to MAX_OCR_BYTES (about 8 000 Bengali or 24 000 Latin characters).
    */
-  async recognize(id: string): Promise<string> {
+  async recognize(id: string, languages?: readonly OcrLanguage[]): Promise<string> {
     const view = this.get(id);
     if (view?.meta.kind !== 'image') throw new TypeError('only images have text to recognize');
     if (!this.deps.recognizeText) throw new Error('text recognition is not available on this device');
-    const full = tidyOcr(await this.deps.recognizeText(await this.readBody(id), view.meta.mime));
+    const full = tidyOcr(await this.deps.recognizeText(await this.readBody(id), view.meta.mime, languages));
     const text = fitOcr(full);
     await this.tx.transaction(async (db) => {
       const row = await this.requireRow(id, db);
@@ -402,6 +405,12 @@ export class ClipLibrary {
     });
     await this.reindex(id);
     return full;
+  }
+
+  /** Text in an image that is not an item (part of one, cut out in the editor); nothing is stored. */
+  async recognizeImage(image: Uint8Array, mime: string, languages?: readonly OcrLanguage[]): Promise<string> {
+    if (!this.deps.recognizeText) throw new Error('text recognition is not available on this device');
+    return tidyOcr(await this.deps.recognizeText(image, mime, languages));
   }
 
   /** All recognized text of an image; '' when it was scanned and has none, null when it was never scanned. */

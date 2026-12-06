@@ -10,7 +10,7 @@ import { kvRepo, migrate, type SqlDb } from '@clipply/database';
 import { createLogger } from '@clipply/logger';
 import { DEFAULT_OCR_LANGUAGES, OcrLanguages } from '@clipply/shared-schemas';
 import { AccountController, ClipLibrary, exportBackup, htmlToText, importBackup, LinkPreviewer, MAX_CAPTURE_BYTES, RELEASES_LATEST, saveFileName, UpdateChecker, uuidv7, type PreviewGet, type StoredSession } from '@clipply/sync-engine';
-import type { AccountClient, BackupActions, ClipplyClient, UpdateClient } from '@clipply/ui';
+import { IMAGE_FORMATS, type AccountClient, type BackupActions, type ClipplyClient, type UpdateClient } from '@clipply/ui';
 
 import { b64ToBytes, bytesToB64, chunkStore, ClipplyNative, type InboxEntry } from './native';
 import { decodeImage } from './images';
@@ -115,9 +115,9 @@ export async function boot(): Promise<Runtime> {
   let controller: AccountController | null = null;
   const library = new ClipLibrary({
     db, keyring: () => vault.keyring, deviceId: vault.deviceId, fetchBlob: (id, chunk) => controller!.engine.fetchBlob(id, chunk), chunks: chunkStore,
-    recognizeText: (image, mime) => recognizeWith(
+    recognizeText: (image, mime, languages) => recognizeWith(
       async () => (await ClipplyNative.recognizeText({ data: bytesToB64(image) })).text,
-      () => tesseract(image, mime, settings.ocrLanguages),
+      () => tesseract(image, mime, languages ?? settings.ocrLanguages),
     ),
   });
   await library.load();
@@ -314,8 +314,9 @@ export async function boot(): Promise<Runtime> {
       if (!settings.linkPreviews || library.get(id)?.meta.kind !== 'url') return null;
       return previewer.preview(fromUtf8(await library.readBody(id)).trim());
     },
-    openUrl: async (id) => {
-      const url = new URL(fromUtf8(await library.readBody(id)).trim());
+    openUrl: async (id) => client.openLink(fromUtf8(await library.readBody(id))),
+    openLink: async (link) => {
+      const url = new URL(link.trim());
       if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('only http(s) links can be opened');
       window.open(url.toString(), '_system');
     },
@@ -335,7 +336,11 @@ export async function boot(): Promise<Runtime> {
       lastSelfWrite = text;
       await ClipplyNative.writeClipboardText({ text });
     },
-    recognizeText: (id) => library.recognize(id),
+    // Android shares the image by content URI with its own type, so every format pastes as itself.
+    copyImageTypes: IMAGE_FORMATS.map((f) => f.mime),
+    copyImage: (data, mime) => ClipplyNative.writeClipboardImage({ data: bytesToB64(data), mime }),
+    recognizeText: (id, languages) => library.recognize(id, languages),
+    recognizeImage: (png, languages) => library.recognizeImage(png, 'image/png', languages),
     imageText: (id) => library.readOcr(id),
     similarTexts: () => library.similarTexts(),
     saveFile: async (id) => {
@@ -356,6 +361,7 @@ export async function boot(): Promise<Runtime> {
       }
       return (await ClipplyNative.saveDocument({ name, data: bytesToB64(await library.readBody(id)) })).saved;
     },
+    saveBytes: async (name, data) => (await ClipplyNative.saveDocument({ name, data: bytesToB64(data) })).saved,
     setFlags: (id, flags) => library.setFlags(id, flags),
     editText: (id, text) => library.editText(id, text),
     // An explicit action: not subject to the monitoring pause. An image the WebView cannot decode is kept as a file.

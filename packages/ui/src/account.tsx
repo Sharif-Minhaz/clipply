@@ -373,9 +373,9 @@ export function SyncButton({ account }: { account: AccountClient }) {
       disabled={syncing}
       title={syncLabel(status)}
       aria-label={syncing ? 'Syncing' : `Sync now. ${syncLabel(status)}`}
-      className="flex size-12 shrink-0 items-center justify-center rounded-full bg-raised text-ink shadow-card ring-1 ring-line/60 hover:text-accent disabled:opacity-80 in-data-hero:size-10 in-data-hero:rounded-full in-data-hero:bg-white/12 in-data-hero:text-white in-data-hero:shadow-none in-data-hero:ring-white/20 in-data-hero:backdrop-blur in-data-hero:hover:bg-white/20"
+      className="flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-ink shadow-card ring-1 ring-line/60 hover:text-accent disabled:opacity-80 in-data-hero:size-10 in-data-hero:rounded-full in-data-hero:bg-white/12 in-data-hero:text-white in-data-hero:shadow-none in-data-hero:ring-white/20 in-data-hero:backdrop-blur in-data-hero:hover:bg-white/20"
     >
-      <RefreshCw aria-hidden className={`size-5 in-data-hero:size-4.5 ${syncing ? 'animate-spin' : ''} ${status.sync.state === 'error' || status.sync.state === 'offline' ? 'text-danger in-data-hero:text-red-200' : ''}`} />
+      <RefreshCw aria-hidden className={`size-4.5 ${syncing ? 'animate-spin' : ''} ${status.sync.state === 'error' || status.sync.state === 'offline' ? 'text-danger in-data-hero:text-red-200' : ''}`} />
     </button>
   );
 }
@@ -573,7 +573,7 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
   shown.sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {recoveryKey && <RecoveryKeyNotice recoveryKey={recoveryKey.key} replaced={recoveryKey.replaced} onDone={() => setRecoveryKey(null)} />}
       {!status.signedIn ? (
         <Card>

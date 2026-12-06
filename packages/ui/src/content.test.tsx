@@ -16,8 +16,8 @@ const view = (id: string, kind: ClipKind, preview = '', meta: Partial<ClipView['
 });
 const client = (over: Partial<ClipplyClient> = {}): ClipplyClient => ({
   list: async () => ({ items: [], total: 0 }), subscribe: () => () => {}, readThumb: async () => null, readBody: async () => new Uint8Array(0),
-  linkPreview: async () => null, openUrl: async () => {}, copy: async () => {}, copyText: async () => {}, recognizeText: async () => '', imageText: async () => null,
-  similarTexts: async () => [], saveFile: async () => true, setFlags: async () => {}, editText: async () => {}, add: async () => ({ duplicate: false }),
+  linkPreview: async () => null, openUrl: async () => {}, openLink: async () => {}, recognizeImage: async () => '', copy: async () => {}, copyText: async () => {}, copyImageTypes: ['image/png'], copyImage: async () => {}, recognizeText: async () => '', imageText: async () => null,
+  similarTexts: async () => [], saveFile: async () => true, saveBytes: async () => true, setFlags: async () => {}, editText: async () => {}, add: async () => ({ duplicate: false }),
   remove: async () => {}, storage: async () => ({ count: 0, bytes: 0, kept: 0, byKind: {} }), clear: async () => 0, ...over,
 });
 const show = (item: ClipView, over: Partial<ClipplyClient>) => render(<ClipplyProvider client={client(over)}><ItemViewer item={item} onClose={() => {}} /></ClipplyProvider>);
@@ -115,6 +115,22 @@ describe('rich text', () => {
     await user.click(screen.getByRole('button', { name: 'Formatted' }));
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect((screen.getByLabelText('Edit text') as HTMLTextAreaElement).value).toBe(HTML);
+  });
+});
+
+describe('image editor', () => {
+  it('opens from the viewer in place of its actions, and Escape leaves the editor, not the viewer', async () => {
+    const onClose = vi.fn();
+    render(<ClipplyProvider client={client()}><ItemViewer item={view('i', 'image')} onClose={onClose} /></ClipplyProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('toolbar', { name: 'Image tools' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+    // jsdom cannot decode images; the editor says so instead of breaking.
+    expect(await screen.findByText(/Could not open the image for editing/)).toBeTruthy();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('toolbar', { name: 'Image tools' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

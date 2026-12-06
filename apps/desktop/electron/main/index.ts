@@ -16,7 +16,7 @@ import { fileSink } from './logFile';
 import { ElectronClipboardProvider, type ClipboardProvider, type DecodedImage } from './clipboard/provider';
 import { HelperClipboardProvider } from './clipboard/helper';
 import { runClipboardHelper } from './clipboard/helperProcess';
-import { DesktopCore, type ClipboardWrite } from './core';
+import { DesktopCore, isPng, type ClipboardWrite } from './core';
 import { activeAppClasses } from './clipboard/activeApp';
 import { tesseractRecognizer } from './ocr/tesseract';
 import { registerIpc } from './ipc';
@@ -135,8 +135,7 @@ async function main(): Promise<void> {
   const writeClipboard = async (data: ClipboardWrite): Promise<void> => {
     if ('png' in data) {
       // Images added by hand (or JPEG screenshots) may be JPEG/WebP; the clipboard entry must be real PNG.
-      const isPng = data.png.length > 8 && data.png[0] === 0x89 && data.png[1] === 0x50 && data.png[2] === 0x4e && data.png[3] === 0x47;
-      const png = isPng ? data.png : new Uint8Array(nativeImage.createFromBuffer(Buffer.from(data.png)).toPNG());
+      const png = isPng(data.png) ? data.png : new Uint8Array(nativeImage.createFromBuffer(Buffer.from(data.png)).toPNG());
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]);
     } else if (data.html !== undefined) {
       await clipboard.write([new ClipboardItem({ 'text/plain': data.text, 'text/html': data.html })]);
@@ -167,7 +166,7 @@ async function main(): Promise<void> {
   const library = vault
     ? new ClipLibrary({
         db, keyring: () => vault!.keyring, deviceId: vault.deviceId, fetchBlob: (id, chunk) => account!.engine.fetchBlob(id, chunk), chunks: fileChunkStore(chunkDir),
-        recognizeText: (image) => ocr.recognize(image, core?.settings.ocrLanguages ?? DEFAULT_OCR_LANGUAGES),
+        recognizeText: (image, _mime, languages) => ocr.recognize(image, languages ?? core?.settings.ocrLanguages ?? DEFAULT_OCR_LANGUAGES),
       })
     : null;
   if (library && vault) {

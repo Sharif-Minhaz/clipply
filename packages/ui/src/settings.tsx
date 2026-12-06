@@ -1,5 +1,18 @@
 import type { ReactNode } from 'react';
 
+/** A screen of sections (Settings, Devices): its title, an optional note on the right, then the content. */
+export function Page({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="mx-auto max-w-2xl space-y-5 px-4 pt-4 pb-8 sm:px-6 sm:pt-6">
+      <header className="flex items-baseline justify-between gap-3">
+        <h1 className="px-1 text-2xl leading-tight font-bold tracking-tight text-ink">{title}</h1>
+        {aside && <span className="px-1 text-xs text-muted">{aside}</span>}
+      </header>
+      {children}
+    </div>
+  );
+}
+
 /**
  * One group of settings as a grouped list: the title sits on the page, the rows share one white
  * slip split by hairlines, and any longer explanation is a footnote under it, so it never
@@ -9,7 +22,7 @@ export function SettingsSection({ title, description, children }: { title: strin
   return (
     <section className="space-y-2">
       <h2 className="px-1 text-[0.9375rem] font-bold text-ink">{title}</h2>
-      <div className="divide-y divide-line overflow-hidden rounded-2xl bg-raised shadow-card ring-1 ring-line/60 *:px-4 *:py-3.5 sm:*:px-5">{children}</div>
+      <div className="divide-y divide-line overflow-hidden rounded-2xl bg-raised shadow-card ring-1 ring-line/60 *:px-4 *:py-2.5">{children}</div>
       {description && <p className="px-1 text-xs leading-relaxed text-muted">{description}</p>}
     </section>
   );

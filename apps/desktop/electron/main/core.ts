@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { open, rm } from 'node:fs/promises';
+import { open, rm, type FileHandle } from 'node:fs/promises';
 import { fromUtf8 } from '@clipply/crypto';
 import { kvRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
@@ -7,6 +7,9 @@ import { ClipLibrary, ContentTooLargeError, htmlToText, saveFileName, type Captu
 
 import type { ClipboardProvider, DecodedImage } from './clipboard/provider';
 import { loadSettings, saveSettings, type Settings, type SettingsPatch } from './settings';
+
+/** PNG signature check: the clipboard's image entry is always PNG. */
+export const isPng = (b: Uint8Array): boolean => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
 
 /** What the main process writes to the OS clipboard (Electron does the actual write). */
 export type ClipboardWrite = { text: string; html?: string } | { png: Uint8Array };
@@ -145,6 +148,12 @@ export class DesktopCore {
     await this.writeOwn({ text });
   }
 
+  /** An image the UI made (edited or converted); like `copy`, it is not re-captured. */
+  async copyImage(png: Uint8Array): Promise<void> {
+    if (!isPng(png)) throw new Error('only PNG images can be put on the clipboard');
+    await this.writeOwn({ png });
+  }
+
   /**
    * Writes to the clipboard and keeps the result from being captured as a new clip. markCurrentAsSeen
    * alone is not enough: on GNOME Wayland it can run before the write reaches the X clipboard the
@@ -181,7 +190,12 @@ export class DesktopCore {
   async openUrl(id: string): Promise<void> {
     const view = this.deps.library.get(id);
     if (view?.meta.kind !== 'url') throw new Error('item is not a link');
-    const url = new URL(fromUtf8(await this.deps.library.readBody(id)).trim());
+    await this.openLink(fromUtf8(await this.deps.library.readBody(id)));
+  }
+
+  /** Opens a web link in the system browser (a link item, or one read from a QR code); nothing else. */
+  async openLink(link: string): Promise<void> {
+    const url = new URL(link.trim());
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('only http(s) links can be opened');
     await this.deps.openExternal(url.toString());
   }
@@ -189,13 +203,26 @@ export class DesktopCore {
   /** Explicit user export of an item's contents (files, images); false when cancelled. */
   async saveFile(id: string): Promise<boolean> {
     const view = this.deps.library.get(id);
-    if (!view || !this.deps.chooseSavePath) throw new Error('item not found');
-    const path = await this.deps.chooseSavePath(saveFileName(view.meta));
+    if (!view) throw new Error('item not found');
+    return this.saveAs(saveFileName(view.meta), async (file) => {
+      // Piece by piece: a large file never has to fit in memory whole.
+      for await (const part of this.deps.library.bodyParts(id)) await file.writeFile(part);
+    });
+  }
+
+  /** Explicit user export of bytes the UI made (an edited or converted image); false when cancelled. */
+  saveBytes(name: string, data: Uint8Array): Promise<boolean> {
+    return this.saveAs(name, (file) => file.writeFile(data));
+  }
+
+  /** Asks where to save `name`, then writes it; a failed write leaves no partial file. */
+  private async saveAs(name: string, write: (file: FileHandle) => Promise<void>): Promise<boolean> {
+    if (!this.deps.chooseSavePath) throw new Error('saving files is not available');
+    const path = await this.deps.chooseSavePath(name);
     if (!path) return false;
     const file = await open(path, 'w', 0o600);
     try {
-      // Piece by piece: a large file never has to fit in memory whole.
-      for await (const part of this.deps.library.bodyParts(id)) await file.writeFile(part);
+      await write(file);
     } catch (error) {
       await rm(path, { force: true });
       throw error;
