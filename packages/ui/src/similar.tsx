@@ -82,11 +82,14 @@ export function SimilarPanel({ mark = markImage }: { mark?: typeof markImage }) 
 function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClose: (removed: number) => void }) {
   const client = useClipply();
   const [groups, setGroups] = useState(found);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const removed = useRef(0);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const close = (): void => onClose(removed.current);
+  const open = useRef(true);
+  const close = (): void => {
+    open.current = false;
+    onClose(removed.current);
+  };
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -97,25 +100,28 @@ function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClo
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  /**
+   * Optimistic, like every delete: the groups leave now (and the list hides their clips), the deletes run
+   * behind. One that fails brings its groups back with the error, or, once this dialog is closed, says so.
+   */
   const drop = (which: ClipView[][]): void => {
     const ids = which.flatMap(extras).map((v) => v.id);
-    setBusy(true);
     setError(null);
+    removed.current += ids.length;
+    const left = groups.filter((g) => !which.includes(g));
+    setGroups(left);
+    if (left.length === 0) close();
     void (async () => {
+      let done = 0;
       try {
         // The platform takes at most 1000 ids per call.
-        for (let i = 0; i < ids.length; i += 500) {
-          const part = ids.slice(i, i + 500);
-          await client.remove(part);
-          removed.current += part.length;
-        }
-        const left = groups.filter((g) => !which.includes(g));
-        if (left.length === 0) close();
-        else setGroups(left);
+        for (; done < ids.length; done += 500) await client.remove(ids.slice(done, done + 500));
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBusy(false);
+        removed.current -= ids.length - done;
+        const why = e instanceof Error ? e.message : String(e);
+        if (!open.current) return window.alert(`Clipply could not delete ${ids.length - done} similar clip${ids.length - done === 1 ? '' : 's'}: ${why}`);
+        setGroups((g) => [...g, ...which]);
+        setError(why);
       }
     })();
   };
@@ -138,7 +144,7 @@ function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClo
                   {g.map((v, i) => <SimilarItem key={v.id} item={v} keep={i === 0 || isFavorite(v.meta)} />)}
                 </ul>
                 <div className="flex justify-end">
-                  <button type="button" disabled={busy} onClick={() => drop([g])} className={buttonClass.danger}>Delete {n} other{n === 1 ? '' : 's'}</button>
+                  <button type="button" onClick={() => drop([g])} className={buttonClass.danger}>Delete {n} other{n === 1 ? '' : 's'}</button>
                 </div>
               </li>
             );
@@ -147,7 +153,6 @@ function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClo
         <footer className="flex justify-end border-t border-line p-3 *:max-sm:flex-1">
           <button
             type="button"
-            disabled={busy}
             onClick={() => window.confirm(`Delete ${total} clip${total === 1 ? '' : 's'} and keep one of each group? This also removes them from your other devices and cannot be undone.`) && drop(groups)}
             className={buttonClass.danger}
           >

@@ -583,6 +583,8 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
             <p className="text-sm text-muted">
               Sign in with Google to connect your devices. Your clipboard is end-to-end encrypted: Google and the Clipply server only ever see ciphertext.
             </p>
+            {/* Why sync stopped, when it did by itself (the session ran out); history on this device is kept. */}
+            {status.sync.error && <p role="status" className="text-sm font-semibold text-danger">{status.sync.error} Your clips on this device are kept.</p>}
           </div>
           {status.sync.error && <p className="text-sm text-danger">{status.sync.error}</p>}
           <div className="*:w-full sm:*:w-auto">

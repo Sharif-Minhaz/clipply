@@ -64,6 +64,12 @@ export interface AccountDeps {
   loadSession: () => Promise<StoredSession | null>;
   /** null signs out. Stored in OS-protected storage. */
   saveSession: (s: StoredSession | null) => Promise<void>;
+  /**
+   * Renews and stores the session where more than one party on the device renews it (Android: this app and the
+   * upload worker). The platform serialises renewals and hands back the newer session to a caller whose token was
+   * already rotated: the server revokes a session whose refresh token is used twice. Fails with an ApiError.
+   */
+  renewSession?: (current: StoredSession) => Promise<StoredSession>;
   /** Platform Google sign-in (desktop: browser + loopback + PKCE; Android: Credential Manager). */
   googleIdToken: () => Promise<string>;
   uploadBlob: BlobUploader;
@@ -607,9 +613,12 @@ export class AccountController {
         if (stored.accessExpiresAt - ACCESS_SKEW_MS > this.now()) return true;
       }
       try {
-        const auth = await this.api.refresh({ refreshToken: this.session.refreshToken });
-        this.session = { ...this.session, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
-        await this.d.saveSession(this.session);
+        if (this.d.renewSession) this.session = await this.d.renewSession(this.session);
+        else {
+          const auth = await this.api.refresh({ refreshToken: this.session.refreshToken });
+          this.session = { ...this.session, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
+          await this.d.saveSession(this.session);
+        }
         return true;
       } catch (error) {
         if (error instanceof ApiError && error.status === 403) {

@@ -1,3 +1,4 @@
+import { REPO_URL } from '@clipply/shared-schemas';
 /**
  * "Is there a newer release?" — check only, never download or install. GitHub Releases is the
  * only distribution channel, so the one request is an anonymous GET to GitHub: no ids, no account,
@@ -9,7 +10,7 @@
  * NAT, and answers 403 once that is spent. The page redirects to `…/releases/tag/<tag>` of the
  * newest published release (drafts and pre-releases excluded, as with the API).
  */
-export const RELEASES_PAGE = 'https://github.com/Sharif-Minhaz/clipply/releases';
+export const RELEASES_PAGE = `${REPO_URL}/releases`;
 export const RELEASES_LATEST = `${RELEASES_PAGE}/latest`;
 
 /** Automatic checks happen on app open / window focus, at most this often. */

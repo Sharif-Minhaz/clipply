@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { ArrowUp, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, ExternalLink, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
-import type { ClipKind } from '@clipply/shared-schemas';
+import { REPO_URL, type ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 import { htmlToText } from '@clipply/sync-engine/html';
 
@@ -75,7 +75,7 @@ export function KindFilter({ value, onChange, options }: { value: readonly ClipK
             title={KIND_LABEL[kind]}
             onClick={() => toggle(kind)}
             style={{ '--kind': `var(--color-kind-${kind})` } as CSSProperties}
-            className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm ring-1 transition in-data-hero:py-1 in-data-hero:shadow-none ${
+            className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm ring-1 transition in-data-hero:py-1 in-data-hero:shadow-none max-sm:h-9.5 max-sm:rounded-xl ${
               on
                 ? 'bg-[color-mix(in_srgb,var(--kind)_14%,var(--color-raised))] font-semibold text-kind-strong shadow-card ring-2 ring-(--kind)/70 in-data-hero:bg-white in-data-hero:text-strip in-data-hero:ring-white'
                 : 'bg-raised font-medium text-ink shadow-card ring-line/60 hover:ring-(--kind)/50 in-data-hero:bg-white/10 in-data-hero:text-white in-data-hero:ring-white/15 in-data-hero:hover:bg-white/20'
@@ -203,7 +203,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
       <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit] bg-[linear-gradient(90deg,color-mix(in_srgb,var(--kind)_7%,transparent),transparent_7rem)]">
         <span className="absolute inset-y-0 left-0 w-1.5 bg-linear-to-b from-(--kind) to-[color-mix(in_srgb,var(--kind)_60%,var(--color-raised))] max-sm:w-1" />
       </span>
-      <span aria-hidden className="flex size-10 items-center justify-center self-start rounded-xl bg-linear-to-br from-(--kind)/18 to-(--kind)/8 text-(--kind) max-sm:size-7 max-sm:rounded-lg sm:row-span-3">
+      <span aria-hidden className="pad flex size-10 items-center justify-center self-start [--pad:var(--kind)] max-sm:size-7 max-sm:rounded-lg sm:row-span-3">
         <KindIcon className="size-4.5 max-sm:size-4" />
       </span>
       {/* Sized by the card, not the window (a narrow desktop window still has its sidebar): with a device name and no room, the time gets its own line. */}
@@ -276,7 +276,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
           type="button"
           disabled={busy}
           onClick={pick}
-          className="ml-auto flex items-center gap-1.5 rounded-full bg-(--kind)/12 px-4 py-1.5 text-sm font-semibold max-sm:gap-1 max-sm:px-3.5 max-sm:py-1.5 max-sm:text-[0.8125rem] text-kind-strong transition-colors hover:bg-(--kind)/20 disabled:opacity-50"
+          className="pad ml-auto flex items-center gap-1.5 px-4 py-1.5 text-sm font-semibold transition [--pad:var(--kind)] hover:brightness-95 disabled:opacity-50 max-sm:gap-1 max-sm:px-3.5 max-sm:py-1.5 max-sm:text-[0.8125rem]"
         >
           {isFile ? <Download aria-hidden className="size-4 max-sm:size-3.5" /> : <Copy aria-hidden className="size-4 max-sm:size-3.5" />}
           {isFile ? 'Save' : 'Copy'}
@@ -345,8 +345,8 @@ export function IconButton(props: {
       onClick={props.onClick}
       disabled={props.disabled}
       {...(props.pressed !== undefined ? { 'aria-pressed': props.pressed } : {})}
-      className={`flex size-8 items-center justify-center transition-colors disabled:opacity-50 ${props.tile ? 'rounded-xl bg-surface hover:bg-accent/12' : 'rounded-full hover:bg-surface'} ${
-        props.danger ? 'text-muted hover:text-danger' : props.pressed ? 'text-accent' : 'text-muted hover:text-ink'
+      className={`flex size-8 items-center justify-center transition disabled:opacity-50 ${
+        props.tile ? 'pad hover:brightness-95' : `rounded-full hover:bg-surface ${props.danger ? 'text-muted hover:text-danger' : props.pressed ? 'text-accent' : 'text-muted hover:text-ink'}`
       }`}
     >
       <Icon aria-hidden className={`size-4 ${props.pressed ? 'fill-current' : ''}`} />
@@ -390,6 +390,31 @@ export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, d
         {groups.map((g, i) => (g.label ? <optgroup key={g.label} label={g.label}>{options(g.options)}</optgroup> : <Fragment key={i}>{options(g.options)}</Fragment>))}
       </select>
     </label>
+  );
+}
+
+/** GitHub's mark (from Octicons, MIT); Lucide no longer ships brand logos. */
+function GitHubMark({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 16 16" fill="currentColor" className={className}>
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+    </svg>
+  );
+}
+
+/** Opens Clipply's GitHub repository in the browser. `className` colours it for the bar it sits on. */
+export function RepoLink({ className }: { className: string }) {
+  const client = useClipply();
+  return (
+    <button
+      type="button"
+      title="Clipply on GitHub"
+      aria-label="Clipply on GitHub"
+      onClick={() => void client.openLink(REPO_URL)}
+      className={`flex size-8 shrink-0 items-center justify-center rounded-full transition-colors ${className}`}
+    >
+      <GitHubMark className="size-4.5" />
+    </button>
   );
 }
 
@@ -590,7 +615,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
     <article
       aria-label={`${KIND_LABEL[meta.kind]} item`}
       style={{ '--kind': `var(--color-kind-${meta.kind})` } as CSSProperties}
-      className={`relative overflow-hidden rounded-2xl bg-raised ring-1 transition-shadow ${
+      className={`relative flex h-full flex-col overflow-hidden rounded-2xl bg-raised ring-1 transition-shadow ${
         selected ? 'ring-2 ring-accent' : 'shadow-card ring-line/50 hover:shadow-card-hover hover:ring-(--kind)/30'
       }`}
     >
@@ -608,7 +633,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
           {thumb ? (
             <img src={thumb} alt={meta.title ?? 'Clipboard image'} loading="lazy" className="size-full object-cover" />
           ) : (
-            <span aria-hidden className="flex size-14 items-center justify-center rounded-2xl bg-(--kind)/12 text-(--kind)">
+            <span aria-hidden className="pad flex size-14 items-center justify-center rounded-2xl [--pad:var(--kind)]">
               <KindIcon className="size-7" />
             </span>
           )}
@@ -624,7 +649,8 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
               <>{formatBytes(meta.size)} · <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time></>
             )}
           </p>
-          {deviceName && <p className="truncate text-xs text-muted" title={`Copied on ${deviceName}`}>from {deviceName}</p>}
+          {/* Always takes its line, so every tile in the gallery is the same height. */}
+          <p className="truncate text-xs text-muted" {...(deviceName ? { title: `Copied on ${deviceName}` } : { 'aria-hidden': true })}>{deviceName ? `from ${deviceName}` : '\u00a0'}</p>
         </div>
       </button>
       {onSelect ? (
@@ -632,9 +658,9 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
           {selected ? <CheckSquare className="size-4 text-accent" /> : <Square className="size-4 text-muted" />}
         </span>
       ) : pending ? (
-        <div aria-hidden className="h-9" />
+        <div aria-hidden className="mt-auto h-9" />
       ) : (
-        <footer className="flex items-center gap-0.5 px-1 pb-1">
+        <footer className="mt-auto flex items-center gap-0.5 px-1 pb-1">
           {!isFile && <IconButton icon={Copy} label="Copy" disabled={busy} onClick={() => void copy()} />}
           <IconButton icon={Download} label="Download" disabled={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />
           <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} disabled={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />

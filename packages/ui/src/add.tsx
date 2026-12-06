@@ -146,7 +146,7 @@ const toneStyle = (tone: string | undefined): CSSProperties => ({ '--tone': tone
 function MenuItem({ icon: Icon, label, onClick, tone }: AddAction) {
   return (
     <button type="button" role="menuitem" onClick={onClick} style={toneStyle(tone)} className="relative z-10 flex w-full items-center gap-3 rounded-xl p-2 text-left text-[0.9375rem] text-ink hover:bg-surface">
-      <span aria-hidden className="flex size-9 items-center justify-center rounded-lg bg-(--tone)/12 text-(--tone)"><Icon className="size-[18px]" /></span>
+      <span aria-hidden className="pad flex size-9 items-center justify-center [--pad:var(--tone)]"><Icon className="size-[18px]" /></span>
       {label}
     </button>
   );

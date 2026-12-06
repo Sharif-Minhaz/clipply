@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKeyring, fromUtf8, generateDeviceKeys, toB64, type Keyring } from '@clipply/crypto';
 
 const fakeKeysFor = () => {
@@ -11,7 +11,7 @@ const fakeKeysFor = () => {
 import { migrate } from '@clipply/database';
 import { openTestDb } from '@clipply/database/testing';
 import { createLogger } from '@clipply/logger';
-import { AccountController, ClipLibrary, type StoredSession } from '@clipply/sync-engine';
+import { AccountController, ClipLibrary, type AccountDeps, type StoredSession } from '@clipply/sync-engine';
 
 import { signParams } from '../src/modules/storage/cloudinary';
 import { startHarness, type Harness } from './helpers';
@@ -31,7 +31,7 @@ afterAll(async () => {
   await h?.close();
 });
 
-async function app(sub: string, name: string) {
+async function app(sub: string, name: string, extra: Partial<AccountDeps> = {}) {
   let google = sub;
   const db = openTestDb();
   await migrate(db);
@@ -54,11 +54,30 @@ async function app(sub: string, name: string) {
     },
     downloadBlob: async (url) => cloud.get(new URL(url).searchParams.get('public_id')!)!,
     log: createLogger('acct', { sink: () => {} }),
+    ...extra,
   });
   return { account, library, ring: () => ring, session: () => session, useGoogle: (s: string) => void (google = s) };
 }
 
 describe('AccountController (shared by desktop and Android)', () => {
+  it('renews through the platform when it has its own renewal point (Android: shared with the upload worker)', async () => {
+    const renewSession = vi.fn(async (held: StoredSession): Promise<StoredSession> => {
+      const auth = await phone.account.api.refresh({ refreshToken: held.refreshToken });
+      return { ...held, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
+    });
+    const phone = await app('ivy', 'Phone', { renewSession });
+    await phone.account.signIn();
+    const signedIn = phone.session()!;
+    h.clock.now = signedIn.accessExpiresAt + 1;
+    await phone.library.capture({ type: 'text', text: 'after the access token expired' });
+    await phone.account.sync();
+    expect(renewSession).toHaveBeenCalledTimes(1);
+    expect(renewSession.mock.calls[0]![0].refreshToken).toBe(signedIn.refreshToken);
+    expect(phone.account.getStatus()).toMatchObject({ signedIn: true, sync: { state: 'idle', pending: 0 } });
+    // The platform stores what it renews; the controller does not write over it.
+    expect(phone.session()).toEqual(signedIn);
+  });
+
   it('runs the whole user journey: sign in, vault, approve a second device, sync, revoke', async () => {
     const laptop = await app('rosa', 'Laptop');
     await laptop.library.capture({ type: 'text', text: 'note from laptop' });

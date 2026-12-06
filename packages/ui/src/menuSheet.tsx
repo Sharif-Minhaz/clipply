@@ -42,9 +42,9 @@ export function MenuSheet({ title, mono, items, onClose }: { title: string; mono
               onClose();
               run();
             }}
-            className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-surface focus-visible:bg-surface disabled:opacity-40 ${active ? 'bg-accent/12 font-semibold' : ''}`}
+            className={`flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-surface focus-visible:bg-surface disabled:opacity-40 ${active ? 'font-semibold' : ''}`}
           >
-            <Icon aria-hidden className="size-4.5 text-accent" /> {label}
+            <span aria-hidden className={`flex size-9 shrink-0 items-center justify-center ${active ? 'pad-on' : 'pad'}`}><Icon className="size-4.5" /></span> {label}
             {hint && <kbd className="ml-auto hidden font-sans text-xs text-muted sm:inline">{hint}</kbd>}
           </button>
         ))}

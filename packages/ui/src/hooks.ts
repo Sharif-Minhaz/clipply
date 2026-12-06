@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { flushSync } from 'react-dom';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
 import { useClipply } from './client';
@@ -158,4 +159,62 @@ export function useLongPress(onLongPress: () => void) {
       e.stopPropagation();
     },
   };
+}
+
+/**
+ * Touch gestures on an element. Two fingers pinch: `onPinch` gets the scale step since the last move, how far
+ * the point between the fingers moved, and that point. With `onPan`, one finger pans. Mouse and pen are left
+ * alone. The handlers run in the capture phase, so a pinch keeps a drawing canvas inside from seeing its moves.
+ */
+export function useTouchGestures({ onPinch, onPan }: {
+  onPinch: (k: number, dx: number, dy: number, at: { x: number; y: number }) => void;
+  onPan?: (dx: number, dy: number) => void;
+}) {
+  const points = useRef(new Map<number, { x: number; y: number }>());
+  const last = useRef<{ d: number; x: number; y: number } | null>(null);
+  const span = (): { d: number; x: number; y: number } => {
+    const [a, b] = [...points.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
+  const lift = (e: ReactPointerEvent): void => {
+    points.current.delete(e.pointerId);
+    last.current = points.current.size >= 2 ? span() : null;
+  };
+  return {
+    /** Two or more fingers are down. */
+    pinching: (): boolean => points.current.size >= 2,
+    handlers: {
+      onPointerDownCapture: (e: ReactPointerEvent) => {
+        if (e.pointerType !== 'touch') return;
+        points.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (points.current.size >= 2) last.current = span();
+      },
+      onPointerMoveCapture: (e: ReactPointerEvent) => {
+        const before = points.current.get(e.pointerId);
+        if (!before) return;
+        points.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (points.current.size >= 2 && last.current) {
+          const now = span();
+          onPinch(now.d / last.current.d, now.x - last.current.x, now.y - last.current.y, now);
+          last.current = now;
+          e.stopPropagation();
+        } else if (onPan) onPan(e.clientX - before.x, e.clientY - before.y);
+      },
+      onPointerUpCapture: lift,
+      onPointerCancelCapture: lift,
+    },
+  };
+}
+
+/**
+ * Zooms a scroll container's content by `step` around the screen point `at` (kept in place), then moves it by
+ * `dx`/`dy`. `apply` changes the content size; it must render before the scroll is set, hence flushSync.
+ */
+export function zoomScroller(el: HTMLElement, step: number, at: { x: number; y: number }, dx: number, dy: number, apply: () => void): void {
+  flushSync(apply);
+  const r = el.getBoundingClientRect();
+  const mx = at.x - r.left;
+  const my = at.y - r.top;
+  el.scrollLeft = (el.scrollLeft + mx) * step - mx - dx;
+  el.scrollTop = (el.scrollTop + my) * step - my - dy;
 }

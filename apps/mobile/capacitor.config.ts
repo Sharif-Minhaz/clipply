@@ -9,6 +9,8 @@ const config: CapacitorConfig = {
   plugins: {
     // History rows are already ciphertext; SQLCipher would add a second key to manage for no gain.
     CapacitorSQLite: { androidIsEncryption: false },
+    // Kept until the app has drawn its first screen (App hides it); the duration only caps a start that never gets there.
+    SplashScreen: { launchAutoHide: true, launchShowDuration: 10_000, launchFadeOutDuration: 150 },
   },
 };
 

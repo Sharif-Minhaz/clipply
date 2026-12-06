@@ -364,6 +364,22 @@ class ClipplyNativePlugin : Plugin() {
     }
 
     /** Plugin calls run off the UI thread; failures reach JS as rejected promises, never crashes. */
+    /** The app's session renewal, through the same lock as the upload worker's (see Sessions). */
+    @PluginMethod
+    fun renewSession(call: PluginCall) {
+        try {
+            val api = SecureStore.get(context, "config")?.let(::JSONObject)?.getString("apiUrl")?.trimEnd('/')
+                ?: return call.reject("sync is not configured")
+            val session = Sessions.renew(context, api, call.getString("refreshToken")!!)
+            call.resolve(JSObject().put("session", JSObject.fromJSONObject(session)))
+        } catch (e: Http.Status) {
+            // The app tells 401 (sign in again) and 403 (device removed) apart by this code.
+            call.reject("HTTP ${e.code}", "HTTP_${e.code}")
+        } catch (e: Exception) {
+            call.reject(e.message ?: e.javaClass.simpleName, e)
+        }
+    }
+
     private inline fun guard(call: PluginCall, block: () -> Unit) {
         try {
             block()

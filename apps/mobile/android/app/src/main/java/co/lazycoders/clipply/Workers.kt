@@ -25,6 +25,28 @@ import java.util.concurrent.TimeUnit
 private const val TAG = "Clipply"
 
 /** Minimal JSON-over-HTTPS client for the worker (the WebView uses @clipply/api-client). */
+/**
+ * The one place this device renews its session: the app (through the plugin) and the upload worker both come
+ * here. The server revokes a session whose refresh token is used twice, which two renewals at once (the worker
+ * mid-request when the app opens) would do. Under the lock, a caller whose token was already rotated gets the
+ * stored, newer session instead of spending the old token.
+ */
+object Sessions {
+    private val lock = Any()
+
+    fun renew(ctx: Context, api: String, held: String): JSONObject = synchronized(lock) {
+        val stored = SecureStore.get(ctx, "session")?.let(::JSONObject) ?: throw Http.Status(401, "no session")
+        if (stored.getString("refreshToken") != held) return stored
+        val auth = Http.json("POST", "$api/v1/auth/refresh", JSONObject().put("refreshToken", held), null)
+        val next = JSONObject()
+            .put("userId", stored.getString("userId")).put("email", stored.getString("email"))
+            .put("refreshToken", auth.getString("refreshToken")).put("accessToken", auth.getString("accessToken"))
+            .put("accessExpiresAt", auth.getLong("accessExpiresAt"))
+        SecureStore.put(ctx, "session", next.toString())
+        next
+    }
+}
+
 object Http {
     class Status(val code: Int, val body: String) : IOException("HTTP $code")
 
@@ -100,12 +122,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
         return try {
             if (session.getLong("accessExpiresAt") - 60_000 < System.currentTimeMillis()) {
-                val auth = Http.json("POST", "$api/v1/auth/refresh", JSONObject().put("refreshToken", session.getString("refreshToken")), null)
-                session = JSONObject()
-                    .put("userId", session.getString("userId")).put("email", session.getString("email"))
-                    .put("refreshToken", auth.getString("refreshToken")).put("accessToken", auth.getString("accessToken"))
-                    .put("accessExpiresAt", auth.getLong("accessExpiresAt"))
-                SecureStore.put(ctx, "session", session.toString())
+                session = Sessions.renew(ctx, api, session.getString("refreshToken"))
             }
             token = session.getString("accessToken")
             val crypto = ItemCrypto(String(ItemCrypto.b64urlDecode(vault.getString("keyring")), Charsets.UTF_8))

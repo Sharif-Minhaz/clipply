@@ -1,12 +1,12 @@
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
-import type { SqlDb, SqlValue } from '@clipply/database';
+import { quotedBlobs, type SqlDb, type SqlValue } from '@clipply/database';
 
 const DB_NAME = 'clipply';
 
 /** The plugin returns BLOBs as number arrays; the shared repos expect Uint8Array. */
-function normalize<T>(row: Record<string, unknown>): T {
+function normalize(row: Record<string, unknown>): Record<string, unknown> {
   for (const [k, v] of Object.entries(row)) if (Array.isArray(v)) row[k] = Uint8Array.from(v as number[]);
-  return row as T;
+  return row;
 }
 
 /**
@@ -32,7 +32,8 @@ export async function openCapacitorDb(): Promise<SqlDb> {
     },
     async query<T>(sql: string, params: SqlValue[] = []) {
       const rows = (await conn.query(sql, args(params))).values ?? [];
-      return rows.map((r) => normalize<T>(r as Record<string, unknown>));
+      return rows.map((r) => quotedBlobs.decode<T>(normalize(r as Record<string, unknown>)));
     },
+    selectBlob: quotedBlobs.selectBlob,
   };
 }

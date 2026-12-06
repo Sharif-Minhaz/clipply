@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { SplashScreen } from '@capacitor/splash-screen';
 import { ClipboardPaste, Clipboard, Images, Laptop, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, ClipList, ClipplyProvider, DevicesPanel, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PageBackdrop, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
+import { AddClip, ClipList, ClipplyProvider, DevicesPanel, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PageBackdrop, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -23,6 +24,10 @@ export function App() {
   useEffect(() => {
     boot().then(setRt, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
+  // The launch splash covers startup until there is something to show.
+  useEffect(() => {
+    if (rt || error) void SplashScreen.hide();
+  }, [rt, error]);
 
   if (error) return <Centered><p role="alert" className="text-sm text-danger">Clipply could not start: {error}</p></Centered>;
   if (!rt) return <Centered><div aria-busy="true" className="size-8 animate-pulse rounded-full bg-raised" /></Centered>;
@@ -57,7 +62,7 @@ function Shell({ rt }: { rt: Runtime }) {
       {/* Bottom centre above the tab bar, level with the + button; under the + menu's dimmed backdrop (z-20). */}
       <ScrollToTop target={mainRef} className="absolute bottom-[calc(var(--tabbar)+1.25rem)] left-1/2 z-10 -translate-x-1/2" />
       <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[calc(var(--tabbar)+1rem)] bg-linear-to-t from-surface from-25% to-transparent" />
-      <nav aria-label="Main" className="absolute inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-10 grid grid-cols-5 rounded-3xl bg-raised p-1 text-muted shadow-float ring-1 ring-line/60">
+      <nav aria-label="Main" className="absolute inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-10 grid grid-cols-5 rounded-3xl bg-raised p-1.5 text-muted shadow-float ring-1 ring-line/60">
         {TABS.map(({ tab: t, label, icon: Icon }) => (
           <button
             key={t}
@@ -66,8 +71,8 @@ function Shell({ rt }: { rt: Runtime }) {
             onClick={() => setTab(t)}
             className={`flex flex-col items-center gap-0.5 rounded-2xl py-1 text-xs ${tab === t ? 'font-semibold text-accent' : ''}`}
           >
-            <span aria-hidden className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${tab === t ? 'bg-brand text-white shadow-[0_6px_14px_-6px_var(--color-clip)]' : ''}`}>
-              <Icon className="size-5" />
+            <span aria-hidden className={`flex h-8 w-14 items-center justify-center transition ${tab === t ? 'pad-on' : ''}`}>
+              <Icon className="size-6" />
             </span>
             {label}
           </button>
@@ -97,12 +102,13 @@ function History({ rt, tab, base, empty, grid }: { rt: Runtime; tab: number; bas
     <SearchStrip
       hero
       heading={
-        <div className="flex items-center gap-2.5">
+        <div className="flex w-full items-center gap-2.5">
           <img src={logo} alt="" className="size-8 rounded-lg" />
           <div>
             <h1 className="text-lg leading-tight font-bold tracking-tight">Clipply</h1>
             <p className="text-xs leading-none text-white/80">{hint}</p>
           </div>
+          <RepoLink className="ml-auto text-white/80 hover:bg-white/15 hover:text-white" />
         </div>
       }
       query={query} onQuery={setQuery} kinds={kinds} onKinds={setKinds} action={<SyncButton account={rt.account} />}

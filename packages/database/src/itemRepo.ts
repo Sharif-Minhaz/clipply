@@ -77,6 +77,19 @@ const fromRaw = (r: RawRow): ItemRow => ({
 const COLUMNS =
   'id, key_epoch, dek, meta, body, thumb, blob_key, blob_size, content_hash, created_at, pinned, favorite, deleted, rev, seq, sync_state, updated_at, ocr, chunks';
 
+const BLOBS: ReadonlySet<string> = new Set(['dek', 'meta', 'body', 'thumb', 'ocr']);
+
+/** The SELECT list of COLUMNS, read the way `db` wants BLOBs; `swap` gives a column another expression. */
+function selectList(db: SqlDb, swap: Readonly<Record<string, string>> = {}): string {
+  return COLUMNS.split(', ')
+    .map((c) => {
+      const expr = swap[c] ?? c;
+      if (BLOBS.has(c) && db.selectBlob) return db.selectBlob(expr, c);
+      return expr === c ? c : `${expr} AS ${c}`;
+    })
+    .join(', ');
+}
+
 const toParams = (i: ItemRow): SqlValue[] => [
   i.id, i.keyEpoch, i.dek, i.meta, i.body, i.thumb, i.blobKey, i.blobSize, i.contentHash, i.createdAt,
   i.pinned ? 1 : 0, i.favorite ? 1 : 0, i.deleted ? 1 : 0, i.rev, i.seq, i.syncState, i.updatedAt,
@@ -96,7 +109,7 @@ export function itemRepo(db: SqlDb) {
     },
 
     async get(id: string): Promise<ItemRow | null> {
-      const [row] = await db.query<RawRow>(`SELECT ${COLUMNS} FROM items WHERE id = ?`, [id]);
+      const [row] = await db.query<RawRow>(`SELECT ${selectList(db)} FROM items WHERE id = ?`, [id]);
       return row ? fromRaw(row) : null;
     },
 
@@ -106,7 +119,7 @@ export function itemRepo(db: SqlDb) {
      * bridge as JSON, so loading image bodies here made startup take seconds.
      */
     async listForIndex(limit: number, after: ListCursor | undefined, maxBodyBytes: number): Promise<Array<ItemRow & { hasThumb: boolean }>> {
-      const cols = COLUMNS.replace('body, thumb', 'CASE WHEN length(body) <= ? THEN body END AS body, NULL AS thumb, thumb IS NOT NULL AS has_thumb');
+      const cols = `${selectList(db, { body: 'CASE WHEN length(body) <= ? THEN body END', thumb: 'NULL' })}, thumb IS NOT NULL AS has_thumb`;
       const rows = after
         ? await db.query<RawRow & { has_thumb: number }>(
             `SELECT ${cols} FROM items WHERE deleted = 0 AND (created_at, id) < (?, ?) ORDER BY created_at DESC, id DESC LIMIT ?`,
@@ -123,12 +136,12 @@ export function itemRepo(db: SqlDb) {
     async list(limit: number, after?: ListCursor): Promise<ItemRow[]> {
       const rows = after
         ? await db.query<RawRow>(
-            `SELECT ${COLUMNS} FROM items WHERE deleted = 0 AND (created_at, id) < (?, ?)
+            `SELECT ${selectList(db)} FROM items WHERE deleted = 0 AND (created_at, id) < (?, ?)
              ORDER BY created_at DESC, id DESC LIMIT ?`,
             [after.createdAt, after.id, limit],
           )
         : await db.query<RawRow>(
-            `SELECT ${COLUMNS} FROM items WHERE deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ?`,
+            `SELECT ${selectList(db)} FROM items WHERE deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ?`,
             [limit],
           );
       return rows.map(fromRaw);
@@ -136,7 +149,7 @@ export function itemRepo(db: SqlDb) {
 
     async findLiveByHash(contentHash: string): Promise<ItemRow | null> {
       const [row] = await db.query<RawRow>(
-        `SELECT ${COLUMNS} FROM items WHERE deleted = 0 AND content_hash = ? ORDER BY created_at DESC LIMIT 1`,
+        `SELECT ${selectList(db)} FROM items WHERE deleted = 0 AND content_hash = ? ORDER BY created_at DESC LIMIT 1`,
         [contentHash],
       );
       return row ? fromRaw(row) : null;
@@ -149,7 +162,7 @@ export function itemRepo(db: SqlDb) {
 
     /** Every live item with this keyed hash (cross-device duplicates). */
     async liveByHash(contentHash: string): Promise<ItemRow[]> {
-      const rows = await db.query<RawRow>(`SELECT ${COLUMNS} FROM items WHERE deleted = 0 AND content_hash = ?`, [contentHash]);
+      const rows = await db.query<RawRow>(`SELECT ${selectList(db)} FROM items WHERE deleted = 0 AND content_hash = ?`, [contentHash]);
       return rows.map(fromRaw);
     },
 

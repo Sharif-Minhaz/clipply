@@ -2,7 +2,7 @@ import {
   concat, contentHash, CryptoError, fromB64, fromUtf8, generateDek, openChunk, openMeta, openPart, sealChunk, sealMeta, sealPart,
   unwrapDek, utf8, wrapDek, type Keyring,
 } from '@clipply/crypto';
-import { itemRepo, outboxRepo, Transactor, type ChunkRef, type ItemRow, type SqlDb } from '@clipply/database';
+import { itemRepo, outboxRepo, Transactor, type ChunkRef, type ItemRow, type ListCursor, type SqlDb } from '@clipply/database';
 import { CHUNK_BYTES, MAX_CONTENT_BYTES, MAX_FILE_BYTES, type ClipKind, type EncryptedItem, type ItemMeta, type OcrLanguage, type ServerItem } from '@clipply/shared-schemas';
 
 import { chunkCount, type ChunkStore } from './chunks';
@@ -137,6 +137,8 @@ export const MAX_CAPTURE_BYTES = MAX_CONTENT_BYTES;
 const PREVIEW_CHARS = 500;
 /** Text up to this size is indexed while history loads; larger text right after, in the background. */
 const SEARCHABLE_BYTES = 64 * 1024;
+/** Clips indexed before `load` lets the first screen show: more than a screen holds. */
+const FIRST_PAGE = 100;
 /** Large text another device added is downloaded for the index only up to this size; beyond it, when opened. */
 const FETCH_TEXT_BYTES = 2 * 1024 * 1024;
 /** Characters of large text the index may hold in memory; past that only the start of a text is searchable. */
@@ -214,17 +216,30 @@ export class ClipLibrary {
     this.deps = { ...this.deps, deviceId };
   }
 
-  /** Decrypts every stored item into the in-memory index. Unreadable items are counted, not thrown. */
-  async load(): Promise<void> {
+  /**
+   * Decrypts every stored item into the in-memory index, newest first. Unreadable items are counted, not
+   * thrown. `onFirstPage` runs once the newest FIRST_PAGE are in, so a screen can show them while the rest
+   * loads (on Android, reading history takes seconds).
+   */
+  async load(onFirstPage?: () => void): Promise<void> {
     this.clearIndex();
-    const items = itemRepo(this.deps.db);
     // Ciphertext of a searchable body is at most SEARCHABLE_BYTES plus padding and AEAD overhead.
     const maxBody = SEARCHABLE_BYTES + 8192;
-    let page = await items.listForIndex(500, undefined, maxBody);
-    while (page.length > 0) {
-      for (const row of page) this.indexRow(row, row.hasThumb);
-      const last = page.at(-1)!;
-      page = await items.listForIndex(500, { createdAt: last.createdAt, id: last.id }, maxBody);
+    let after: ListCursor | undefined;
+    for (let limit = FIRST_PAGE; ; limit = 500) {
+      // Read and indexed as one step of the write queue: a clip changed meanwhile is never put back as it was.
+      const page = await this.tx.transaction(async (db) => {
+        const rows = await itemRepo(db).listForIndex(limit, after, maxBody);
+        for (const row of rows) this.indexRow(row, row.hasThumb);
+        return rows;
+      });
+      if (limit === FIRST_PAGE) {
+        this.emit();
+        onFirstPage?.();
+      }
+      const last = page.at(-1);
+      if (!last || page.length < limit) break;
+      after = { createdAt: last.createdAt, id: last.id };
     }
     this.emit();
     void this.indexLargeText();

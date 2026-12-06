@@ -11,6 +11,7 @@ import {
   clampRect, constrain, crop, decode, dragHandle, dragResize, drawShape, encode, flatten, flip, handles, hitTest, keepRatio, MAX_SIDE, moveShape, nextStep, paintDoc,
   pixelHex, rectOf, resize, rotate, shapeBounds, strokeUnit, TEXT_FONT, textFont, textSize, type Point, type Rect, type Shape, type ShapeTool,
 } from './imageTools';
+import { useTouchGestures, zoomScroller } from './hooks';
 import { MenuSheet } from './menuSheet';
 import { ScanLanguagePicker, scanLanguages, useScanLanguage } from './ocrLanguages';
 
@@ -92,7 +93,7 @@ function ToolButton({ icon: Icon, label, active, disabled, onClick, shortcut }: 
       {...(active === undefined ? {} : { 'aria-pressed': active })}
       disabled={disabled}
       onClick={onClick}
-      className={`flex size-8 items-center justify-center rounded-lg transition-colors disabled:opacity-40 max-sm:size-10 ${active ? 'bg-accent text-white' : 'text-muted hover:bg-raised hover:text-ink'}`}
+      className={`flex size-8 items-center justify-center transition disabled:opacity-40 max-sm:size-9 ${active ? 'pad-on' : 'pad hover:brightness-95'}`}
     >
       <Icon aria-hidden className="size-4 max-sm:size-5" />
     </button>
@@ -114,8 +115,15 @@ interface Sizing { w: number; h: number; lock: boolean; scale: number; room: { w
 /** Screen pixels per image pixel for the resize preview. */
 const previewScale = (s: Sizing): number => Math.min(s.scale, s.room.w / s.w, s.room.h / s.h);
 
-/** Pixels a toolbar button takes beside the width it measures: the gap. */
-const GAP = 2;
+/** The space for the image inside the editing area (its size without padding). */
+function room(stage: HTMLElement): { w: number; h: number } {
+  const s = getComputedStyle(stage);
+  return { w: stage.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h: stage.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) };
+}
+
+/** Most screen pixels per image pixel when zooming in. */
+const MAX_ZOOM = 8;
+
 /** Room for the image size at the end of a toolbar that fits on one row. */
 const SIZE_LABEL = 90;
 
@@ -123,10 +131,10 @@ const SIZE_LABEL = 90;
  * How the toolbar fits `width`: everything on one row (with the image size), everything on two rows, or two
  * rows ending in More with `visible` of the `flow` items (Undo, Redo and More are always shown).
  */
-export function fitToolbar(width: number, slot: number, flow: number, pinned: number): { visible: number; size: boolean } {
+export function fitToolbar(width: number, slot: number, flow: number, pinned: number, gap = 2): { visible: number; size: boolean } {
   const total = flow + pinned;
   if (total * slot + SIZE_LABEL <= width) return { visible: flow, size: true };
-  const capacity = Math.floor((width + GAP) / slot) * 2;
+  const capacity = Math.floor((width + gap) / slot) * 2;
   return { visible: total <= capacity ? flow : Math.max(0, capacity - pinned - 1), size: false };
 }
 
@@ -152,12 +160,14 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
   const [language, setLanguage] = useScanLanguage();
   const [areaReady, setAreaReady] = useState(false);
   const [sizing, setSizing] = useState<Sizing | null>(null);
+  // Screen pixels per image pixel while zoomed in; null fits the image to the editing area.
+  const [zoom, setZoom] = useState<number | null>(null);
   // A drag keeps the preview scale it started with, so the size follows the pointer evenly.
   const resizeFrom = useRef<{ x: number; y: number; w: number; h: number; scale: number; handle: { x: number; y: number } } | null>(null);
   const [text, setText] = useState<TextDraft | null>(null);
   // Index of the selected mark in the current doc.
   const [selected, setSelected] = useState<number | null>(null);
-  const [busy, setBusy] = useState<'save' | 'copy' | 'read' | null>(null);
+  const [busy, setBusy] = useState<'copy' | 'read' | null>(null);
   const [more, setMore] = useState(false);
   const [bar, setBar] = useState({ visible: Infinity, size: true });
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -168,6 +178,8 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
   const areaFrom = useRef<Point | null>(null);
   const area = useRef<Rect | null>(null);
   const moving = useRef<Moving | null>(null);
+  // The select tool dragging the zoomed image itself (not a mark): the last pointer position on screen.
+  const panning = useRef<{ x: number; y: number } | null>(null);
   // Mirrors `text` so a commit from blur and one from a click on the image cannot both add it.
   const textRef = useRef<TextDraft | null>(null);
 
@@ -270,6 +282,7 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
     push((d) => ({ ...d, shapes: s ? d.shapes.map((x, i) => (i === index ? s : x)) : d.shapes.filter((_, i) => i !== index) }));
   const bake = (make: (flat: HTMLCanvasElement) => HTMLCanvasElement): void => {
     setSelected(null);
+    setZoom(null);
     push((d) => ({ base: make(flatten(d.base, d.shapes)), shapes: [] }));
   };
   const removeSelected = (): void => {
@@ -312,9 +325,13 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
   const openText = (at: Point, value: string, textColor: string, width: number, index?: number): void => {
     const view = viewRef.current!;
     const r = view.getBoundingClientRect();
-    const stage = stageRef.current!.getBoundingClientRect();
+    const stageEl = stageRef.current!;
+    const stage = stageEl.getBoundingClientRect();
     const scale = r.width / view.width;
-    showText({ at, left: r.left - stage.left + at.x * scale, top: r.top - stage.top + at.y * scale, px: textSize(width) * scale, value, color: textColor, width, ...(index === undefined ? {} : { index }) });
+    // Relative to the editing area's content, which scrolls when zoomed in.
+    const left = r.left - stage.left + stageEl.scrollLeft + at.x * scale;
+    const top = r.top - stage.top + stageEl.scrollTop + at.y * scale;
+    showText({ at, left, top, px: textSize(width) * scale, value, color: textColor, width, ...(index === undefined ? {} : { index }) });
   };
 
   const toImage = (e: { clientX: number; clientY: number }): Point => {
@@ -373,7 +390,33 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
     }
   };
 
+  /** Zooms by `k` around the screen point `at` (fingers or pointer), panning by `dx`/`dy`; never below fitting. */
+  const zoomBy = (k: number, at: { x: number; y: number }, dx = 0, dy = 0): void => {
+    const view = viewRef.current;
+    const stage = stageRef.current;
+    if (!view || !stage || sizing) return;
+    const space = room(stage);
+    const fit = Math.min(1, space.w / view.width, space.h / view.height);
+    const now = view.getBoundingClientRect().width / view.width;
+    const next = Math.max(fit, Math.min(MAX_ZOOM, now * k));
+    zoomScroller(stage, next / now, at, dx, dy, () => setZoom(next <= fit * 1.01 ? null : next));
+  };
+  // Two fingers zoom and pan; one finger keeps drawing.
+  const gestures = useTouchGestures({ onPinch: (k, dx, dy, at) => zoomBy(k, at, dx, dy) });
+
   const onDown = (e: PointerEvent<HTMLCanvasElement>): void => {
+    // A second finger turns the touch into a pinch: what the first one started is dropped.
+    if (gestures.pinching()) {
+      draft.current = null;
+      moving.current = null;
+      panning.current = null;
+      if (areaFrom.current) {
+        areaFrom.current = null;
+        area.current = null;
+        setAreaReady(false);
+      }
+      return paint();
+    }
     if (!doc || e.button !== 0 || tool === 'text' || busy === 'read' || sizing) return;
     const p = toImage(e);
     if (tool === 'pick') return pickColor(p);
@@ -383,8 +426,12 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
       const grip = current ? handles(current).findIndex((h) => Math.hypot(h.x - p.x, h.y - p.y) <= unit * 10) : -1;
       const hit = grip >= 0 ? selected : hitAt(p);
       setSelected(hit);
-      if (hit === null) return;
       e.currentTarget.setPointerCapture(e.pointerId);
+      // Off the marks, a drag moves the zoomed image around.
+      if (hit === null) {
+        panning.current = { x: e.clientX, y: e.clientY };
+        return;
+      }
       const shape = doc.shapes[hit]!;
       moving.current = { index: hit, from: p, shape, moved: shape, ...(grip >= 0 ? { handle: grip } : {}) };
       return;
@@ -402,6 +449,12 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
   };
 
   const onMove = (e: PointerEvent<HTMLCanvasElement>): void => {
+    const pan = panning.current;
+    if (pan) {
+      stageRef.current?.scrollBy(pan.x - e.clientX, pan.y - e.clientY);
+      panning.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     const p = toImage(e);
     const m = moving.current;
     if (m) {
@@ -420,7 +473,7 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
       return paint();
     }
     // Shows what a press would pick up.
-    if (tool === 'select') e.currentTarget.style.cursor = hitAt(p) === null ? 'default' : 'move';
+    if (tool === 'select') e.currentTarget.style.cursor = hitAt(p) !== null ? 'move' : zoom ? 'grab' : 'default';
     if (areaFrom.current) {
       area.current = rectOf(areaFrom.current, e.shiftKey ? constrain(areaFrom.current, p, 'square') : p);
       return paint();
@@ -433,6 +486,7 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
   };
 
   const onUp = (): void => {
+    panning.current = null;
     const m = moving.current;
     if (m) {
       moving.current = null;
@@ -475,24 +529,33 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
     onClose();
   };
 
-  const finish = async (how: 'save' | 'copy'): Promise<void> => {
+  // Waits for the clipboard: on desktop the window hides for pasting right after.
+  const copyAndClose = async (): Promise<void> => {
     if (!committed) return;
-    setBusy(how);
+    setBusy('copy');
     setNote(null);
     try {
-      const data = await encode(committed, 'image/png');
-      if (how === 'copy') {
-        await client.copyImage(data, 'image/png');
-        return onCopied();
-      }
-      const { duplicate } = await client.add({ type: 'image', name: 'image.png', mime: 'image/png', data });
-      if (duplicate) setNote({ text: 'This image is already in Clipply.' });
-      else onSaved();
+      await client.copyImage(await encode(committed, 'image/png'), 'image/png');
+      onCopied();
     } catch (e) {
       setNote({ text: message(e), error: true });
     } finally {
       setBusy(null);
     }
+  };
+
+  /**
+   * Closes at once: encoding and storing a large image takes a while on a phone. The list shows the new clip
+   * as "Saving…" from the moment it is handed over; the original stays as it was. A failure is reported here,
+   * as the editor is gone by then (a duplicate is no failure: the image is already in Clipply).
+   */
+  const save = (): void => {
+    if (!committed) return;
+    const image = committed;
+    onSaved();
+    void encode(image, 'image/png')
+      .then((data) => client.add({ type: 'image', name: 'image.png', mime: 'image/png', data }))
+      .catch((e: unknown) => window.alert(`Clipply could not save the edited image: ${message(e)}`));
   };
 
   // On the window, not the editor: a click that removes the focused control (Apply, Crop) leaves focus on the page.
@@ -554,10 +617,10 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
     setSelected(null);
     const stage = stageRef.current;
     if (sizing || !doc || !stage) return setSizing(null);
-    const s = getComputedStyle(stage);
-    const room = { w: stage.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h: stage.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) };
-    const fit = Math.min(1, room.w / doc.base.width, room.h / doc.base.height);
-    setSizing({ w: doc.base.width, h: doc.base.height, lock: true, scale: fit * RESIZE_ROOM, room });
+    setZoom(null);
+    const space = room(stage);
+    const fit = Math.min(1, space.w / doc.base.width, space.h / doc.base.height);
+    setSizing({ w: doc.base.width, h: doc.base.height, lock: true, scale: fit * RESIZE_ROOM, room: space });
   };
   const onResizeMove = (e: PointerEvent<HTMLElement>): void => {
     const from = resizeFrom.current;
@@ -612,7 +675,8 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
       const style = getComputedStyle(el);
       const width = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       if (!button || width <= 0) return;
-      const next = fitToolbar(width, button.offsetWidth + GAP, flow.length, pinned.length);
+      const gap = parseFloat(style.columnGap) || 0;
+      const next = fitToolbar(width, button.offsetWidth + gap, flow.length, pinned.length, gap);
       setBar((b) => (b.visible === next.visible && b.size === next.size ? b : next));
     };
     measure();
@@ -632,7 +696,7 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
 
   return (
     <div className="flex min-h-0 flex-1 flex-col text-sm text-muted">
-      <div ref={toolbarRef} role="toolbar" aria-label="Image tools" className="flex flex-wrap items-center gap-0.5 border-b border-line px-2 py-1">
+      <div ref={toolbarRef} role="toolbar" aria-label="Image tools" className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1.5">
         {[...shown, ...pinned].map((b) => <ToolButton key={b.label} {...b} />)}
         {hidden.length > 0 && <ToolButton label="More tools" icon={Ellipsis} active={hidden.some((b) => b.active)} onClick={() => setMore(true)} />}
         {bar.size && doc && <span className="ml-auto px-1 text-xs tabular-nums">{doc.base.width} × {doc.base.height}</span>}
@@ -728,6 +792,11 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
               </div>
             )}
             {styled && <button type="button" onClick={removeSelected} className={pill}><Trash aria-hidden className="size-4" /> Delete</button>}
+            {zoom && (
+              <button type="button" onClick={() => setZoom(null)} title="Fit the image" className={`${pill} order-last ml-auto tabular-nums`}>
+                Fit · {Math.round(zoom * 100)}%
+              </button>
+            )}
             {note ? (
               <span role={note.error ? 'alert' : 'status'} className={`min-w-0 break-words ${note.error ? 'text-danger' : 'font-semibold text-accent'}`}>{note.text}</span>
             ) : (
@@ -737,11 +806,17 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
         )}
       </div>
 
-      <div ref={stageRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[repeating-conic-gradient(#0000_0_25%,#ffffff0a_0_50%)] bg-[length:16px_16px] p-3">
+      {/* Centred by auto margins rather than flex centring, so a zoomed image scrolls to every edge. */}
+      <div
+        ref={stageRef}
+        {...gestures.handlers}
+        onWheel={(e) => e.ctrlKey && zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, { x: e.clientX, y: e.clientY })}
+        className="relative flex min-h-0 flex-1 touch-none overflow-auto bg-[repeating-conic-gradient(#0000_0_25%,#ffffff0a_0_50%)] bg-[length:16px_16px] p-3"
+      >
         {loadError ? (
-          <p role="alert" className="text-danger">{loadError}</p>
+          <p role="alert" className="m-auto text-danger">{loadError}</p>
         ) : !doc ? (
-          <div aria-busy="true" className="h-40 w-full animate-pulse rounded-xl bg-raised" />
+          <div aria-busy="true" className="m-auto h-40 w-full animate-pulse rounded-xl bg-raised" />
         ) : (
           <canvas
             ref={viewRef}
@@ -756,9 +831,12 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
               sizing
                 ? // The preview stretches to the new size; the pixels change on Apply.
                   { width: sizing.w * previewScale(sizing), height: sizing.h * previewScale(sizing), maxWidth: 'none', maxHeight: 'none' }
-                : { cursor: tool === 'text' ? 'text' : tool === 'select' ? 'default' : tool === 'pick' ? 'copy' : 'crosshair' }
+                : {
+                    cursor: tool === 'text' ? 'text' : tool === 'select' ? 'default' : tool === 'pick' ? 'copy' : 'crosshair',
+                    ...(zoom && committed ? { width: committed.width * zoom, height: committed.height * zoom, maxWidth: 'none', maxHeight: 'none' } : {}),
+                  }
             }
-            className="max-h-full max-w-full touch-none shadow-card"
+            className="m-auto max-h-full max-w-full shrink-0 touch-none shadow-card"
           />
         )}
         {sizing && doc && (
@@ -813,11 +891,11 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
         </button>
         {committed && <ImageExport source={async () => committed} />}
         <span className="ml-auto flex items-center gap-2">
-          <button type="button" onClick={() => void finish('copy')} disabled={!committed || !!busy} aria-label="Copy & close" className={`${pill} max-sm:px-2.5`}>
+          <button type="button" onClick={() => void copyAndClose()} disabled={!committed || !!busy} aria-label="Copy & close" className={`${pill} max-sm:px-2.5`}>
             <ClipboardCopy aria-hidden className="size-4" /> {busy === 'copy' ? 'Copying…' : <><span className="sm:hidden">Copy</span><span className="max-sm:hidden">Copy & close</span></>}
           </button>
-          <button type="button" onClick={() => void finish('save')} disabled={!committed || !!busy} aria-label="Save to Clipply" className={`${primaryPill} max-sm:px-3`}>
-            <Save aria-hidden className="size-4" /> {busy === 'save' ? 'Saving…' : <><span className="sm:hidden">Save</span><span className="max-sm:hidden">Save to Clipply</span></>}
+          <button type="button" onClick={save} disabled={!committed || !!busy} aria-label="Save to Clipply" className={`${primaryPill} max-sm:px-3`}>
+            <Save aria-hidden className="size-4" /> <span className="sm:hidden">Save</span><span className="max-sm:hidden">Save to Clipply</span>
           </button>
         </span>
       </footer>

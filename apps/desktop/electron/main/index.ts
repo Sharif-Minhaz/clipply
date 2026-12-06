@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { app, dialog, BrowserWindow, clipboard, ClipboardItem, globalShortcut, ipcMain, nativeImage, Notification, safeStorage, shell } from 'electron';
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -25,6 +24,7 @@ import type { Settings } from './settings';
 import { GNOME_BINDING, gnomeShortcutInstalled, installGnomeShortcut } from './shortcuts/gnome';
 import { createTray } from './tray/tray';
 import { installUpdate } from './updater';
+import { relaunchAfterExit } from './relaunch';
 import { openVault, writeVault, type VaultState } from './vault';
 import { googleSignIn } from './account/googleOAuth';
 import { downloadBlob, sessionStore, uploadBlob } from './account/transport';
@@ -45,14 +45,6 @@ const GLOBAL_SHORTCUT = 'Super+V';
 
 app.setName('Clipply');
 
-/**
- * Inside an AppImage, Electron's relaunch helper runs from the AppImage's mount, which is removed
- * when this process exits, so the helper dies. Start a new, independent AppImage process instead.
- */
-const relaunch = (args = process.argv.slice(1)): void => {
-  if (process.env.APPIMAGE) spawn(process.env.APPIMAGE, args, { detached: true, stdio: 'ignore' }).unref();
-  else app.relaunch({ args });
-};
 
 if (process.argv.includes('--clipboard-helper')) {
   app.disableHardwareAcceleration();
@@ -289,7 +281,7 @@ async function main(): Promise<void> {
       rmSync(`${dbPath}-shm`, { force: true });
       rmSync(vaultPath, { force: true });
       rmSync(chunkDir, { recursive: true, force: true });
-      relaunch();
+      relaunchAfterExit(process.argv.slice(1));
       quitting = true;
       app.exit(0);
     },

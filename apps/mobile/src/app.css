@@ -3,7 +3,7 @@
 
 /* Top edge of the floating tab bar (its height + 0.5rem gap): what floats above it is offset from here. */
 :root {
-  --tabbar: calc(env(safe-area-inset-bottom) + 4.5rem);
+  --tabbar: calc(env(safe-area-inset-bottom) + 4.875rem);
 }
 
 body {

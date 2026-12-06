@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
 import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, ContourLines, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
+import { AddClip, AppVersion, ClipList, ContourLines, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, RepoLink, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -52,6 +52,7 @@ export function App() {
             <span className="block text-lg font-bold tracking-tight">Clipply</span>
             <AppVersion client={window.clipply.updates} className="text-xs text-frame-muted tabular-nums" />
           </div>
+          <RepoLink className="ml-auto text-frame-muted hover:bg-white/10 hover:text-frame-ink" />
         </div>
         {NAV.map(({ tab: t, label, icon: Icon }) => (
           <button

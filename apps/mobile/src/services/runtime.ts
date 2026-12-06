@@ -6,6 +6,7 @@ import {
   concat, createKeyring, fromB64, fromUtf8, generateDeviceKeys, initCrypto, parseKeyring, serializeKeyring, toB64,
   type DeviceKeyPairs, type Keyring,
 } from '@clipply/crypto';
+import { ApiError } from '@clipply/api-client';
 import { kvRepo, migrate, type SqlDb } from '@clipply/database';
 import { createLogger } from '@clipply/logger';
 import { DEFAULT_OCR_LANGUAGES, OcrLanguages } from '@clipply/shared-schemas';
@@ -120,7 +121,13 @@ export async function boot(): Promise<Runtime> {
       () => tesseract(image, mime, languages ?? settings.ocrLanguages),
     ),
   });
-  await library.load();
+  // The newest clips are enough to open on; the rest load behind the first screen.
+  await new Promise<void>((shown, failed) => {
+    library.load(shown).catch((error: unknown) => {
+      log.warn('history load failed', { error });
+      failed(error);
+    });
+  });
 
   const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
   // The background upload worker reads these from the same Keystore-backed store.
@@ -147,6 +154,16 @@ export async function boot(): Promise<Runtime> {
       return raw ? (JSON.parse(raw) as StoredSession) : null;
     },
     saveSession: async (s) => (s ? secure.set('session', JSON.stringify(s)) : secure.remove('session')),
+    renewSession: async (current) => {
+      try {
+        return (await ClipplyNative.renewSession({ refreshToken: current.refreshToken })).session;
+      } catch (error) {
+        // The account controller reads 401 and 403 from an ApiError.
+        const status = Number(/^HTTP_(\d+)$/.exec((error as { code?: string }).code ?? '')?.[1]);
+        if (!status) throw error;
+        throw new ApiError(status === 401 ? 'unauthorized' : status === 403 ? 'forbidden' : 'server', `session renewal failed (HTTP ${status})`, status);
+      }
+    },
     googleIdToken: async () => {
       const webClientId = import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID as string | undefined;
       if (!webClientId) throw new Error('Google sign-in is not configured in this build');

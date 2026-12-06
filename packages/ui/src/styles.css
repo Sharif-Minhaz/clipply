@@ -114,6 +114,31 @@
   to { opacity: 1; }
 }
 
+/*
+ * An icon pad: a tinted rounded tile with a light arc across its lower part and a thin rim, its icon in a deep
+ * shade of the same hue. `--pad` sets the hue (brand teal by default). `pad-on` is the same tile filled, for
+ * the current choice; use one or the other.
+ */
+@utility pad {
+  --pad-hue: var(--pad, var(--color-accent));
+  border-radius: var(--radius-xl);
+  color: color-mix(in srgb, var(--pad-hue) 82%, var(--color-ink));
+  background:
+    radial-gradient(130% 62% at 72% 120%, color-mix(in srgb, var(--color-raised) 70%, transparent) 0 55%, transparent 56%),
+    linear-gradient(160deg, color-mix(in srgb, var(--pad-hue) 16%, var(--color-raised)), color-mix(in srgb, var(--pad-hue) 9%, var(--color-raised)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pad-hue) 22%, transparent);
+}
+
+@utility pad-on {
+  --pad-hue: var(--pad, var(--color-accent));
+  border-radius: var(--radius-xl);
+  color: #fff;
+  background:
+    radial-gradient(130% 62% at 72% 120%, rgb(255 255 255 / 0.13) 0 55%, transparent 56%),
+    linear-gradient(160deg, color-mix(in srgb, var(--pad-hue) 86%, #fff), color-mix(in srgb, var(--pad-hue) 78%, #000));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pad-hue) 70%, #000), 0 6px 14px -8px var(--pad-hue);
+}
+
 /* A clip kind's hue pulled toward the ink, for text that sits on a tint of the same hue. Needs `--kind`. */
 @utility text-kind-strong {
   color: color-mix(in srgb, var(--kind) 78%, var(--color-ink));

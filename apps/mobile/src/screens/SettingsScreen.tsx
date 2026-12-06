@@ -21,10 +21,7 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
       <SettingsSection title="Appearance">
         <SettingRow label="Theme"><ThemeSwitcher /></SettingRow>
       </SettingsSection>
-      <SettingsSection
-        title="Capture"
-        description="Android lets only the app on screen read the clipboard, so Clipply never reads it in the background. To save from other apps, share to Clipply, use “Save to Clipply” on selected text, or the Quick Settings tile."
-      >
+      <SettingsSection title="Capture">
         <SwitchRow label="Save clips" hint="Off pauses every way of saving, including screenshots." checked={s.monitoring} onChange={(v) => update({ monitoring: v })} />
         <SwitchRow label="Save the clipboard when I open Clipply" checked={s.captureOnOpen} onChange={(v) => update({ captureOnOpen: v })} />
         <SwitchRow label="Import new screenshots" hint="Needs photo access. Android wakes Clipply only when a new image appears." checked={s.screenshots} onChange={(v) => update({ screenshots: v })} />

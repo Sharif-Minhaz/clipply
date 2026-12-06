@@ -18,6 +18,8 @@
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
+        <!-- The app's surface colour, so the first screen follows the splash without a flash. -->
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
     </style>
 
     <!-- Capture/share activities never show UI: they save and finish. -->

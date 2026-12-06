@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { itemRepo, kvRepo, migrate, MIGRATIONS, outboxRepo, Transactor, type ItemRow, type SqlDb } from './index';
+import { itemRepo, kvRepo, migrate, MIGRATIONS, outboxRepo, quotedBlobs, Transactor, type ItemRow, type SqlDb, type SqlValue } from './index';
 import { openTestDb } from './testing';
 
 let db: SqlDb;
@@ -24,9 +24,28 @@ describe('migrate', () => {
   });
 });
 
-describe('itemRepo', () => {
+/** The Android adapter's way of reading BLOBs (as quote() text), over node:sqlite. */
+const quoted = (d: SqlDb): SqlDb => ({
+  ...d,
+  selectBlob: quotedBlobs.selectBlob,
+  query: async <T,>(sql: string, params?: SqlValue[]) => (await d.query<Record<string, unknown>>(sql, params)).map((r) => quotedBlobs.decode<T>(r)),
+});
+
+describe.each([
+  ['as BLOBs', (d: SqlDb) => d],
+  ['as quote() text', quoted],
+])('itemRepo reading BLOBs %s', (_, wrap) => {
+  it('keeps every byte value, and empty BLOBs apart from NULL', async () => {
+    const items = itemRepo(wrap(db));
+    const all = Uint8Array.from({ length: 256 }, (_, i) => i);
+    const r = row('a', 1, { dek: new Uint8Array(0), meta: all, body: null, thumb: Uint8Array.of(0) });
+    await items.put(r);
+    expect(await items.get('a')).toEqual(r);
+    expect((await items.listForIndex(5, undefined, 1000))[0]).toMatchObject({ dek: new Uint8Array(0), meta: all, body: null });
+  });
+
   it('round-trips a row including blobs and booleans', async () => {
-    const items = itemRepo(db);
+    const items = itemRepo(wrap(db));
     const r = row('a', 10, { pinned: true, blobKey: 'k', blobSize: 9, thumb: Uint8Array.of(7), ocr: Uint8Array.of(8), chunks: [{ key: 'k', size: 9 }, null] });
     await items.put(r);
     expect(await items.get('a')).toEqual(r);
@@ -34,7 +53,7 @@ describe('itemRepo', () => {
   });
 
   it('lists newest first with stable keyset pages and hides tombstones', async () => {
-    const items = itemRepo(db);
+    const items = itemRepo(wrap(db));
     for (const [id, t] of [['a', 1], ['b', 2], ['c', 2], ['d', 3]] as const) await items.put(row(id, t));
     await items.markDeleted('a', 99);
     const first = await items.list(2);
@@ -45,7 +64,7 @@ describe('itemRepo', () => {
   });
 
   it('lists for the index without thumbnails or large bodies, with the same paging', async () => {
-    const items = itemRepo(db);
+    const items = itemRepo(wrap(db));
     await items.put(row('small', 3, { body: new Uint8Array(10), thumb: Uint8Array.of(7) }));
     await items.put(row('large', 2, { body: new Uint8Array(5000) }));
     await items.put(row('blob', 1, { body: null }));
@@ -56,7 +75,7 @@ describe('itemRepo', () => {
   });
 
   it('drops ciphertext on delete and purges only tombstones', async () => {
-    const items = itemRepo(db);
+    const items = itemRepo(wrap(db));
     await items.put(row('a', 1));
     await items.purge('a');
     expect(await items.get('a')).not.toBeNull();
@@ -69,7 +88,7 @@ describe('itemRepo', () => {
   });
 
   it('finds live duplicates by hash and selects retention candidates', async () => {
-    const items = itemRepo(db);
+    const items = itemRepo(wrap(db));
     await items.put(row('a', 1, { contentHash: 'same' }));
     await items.put(row('p', 1, { pinned: true }));
     await items.put(row('f', 1, { favorite: true }));

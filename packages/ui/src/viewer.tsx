@@ -3,6 +3,7 @@ import { Check, Copy, Download, ExternalLink, Maximize, Pencil, QrCode, RefreshC
 import type { ClipView } from '@clipply/sync-engine';
 
 import { useClipply } from './client';
+import { useTouchGestures, zoomScroller } from './hooks';
 import { ActionSelect, IconButton, KIND_ICON, KIND_LABEL } from './components';
 import { ImageEditor } from './imageEditor';
 import { ImageExport } from './imageExport';
@@ -89,7 +90,7 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
 
   const fileCard = (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <span aria-hidden className="flex size-20 items-center justify-center rounded-3xl bg-(--kind)/12 text-(--kind)"><KindIcon className="size-10" /></span>
+      <span aria-hidden className="pad flex size-20 items-center justify-center rounded-3xl [--pad:var(--kind)]"><KindIcon className="size-10" /></span>
       <p className="max-w-full font-semibold break-words text-ink">{meta.file?.name ?? 'File'}</p>
       <p className="text-sm text-muted">{formatBytes(meta.size)}</p>
     </div>
@@ -108,7 +109,7 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
           <button ref={closeRef} type="button" aria-label="Close" title="Close" onClick={onClose} className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-ink">
             <X aria-hidden className="size-5" />
           </button>
-          <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-(--kind)/12 text-(--kind)">
+          <span aria-hidden className="pad flex size-10 shrink-0 items-center justify-center [--pad:var(--kind)]">
             <KindIcon className="size-5" />
           </span>
           <div className="min-w-0 flex-1">
@@ -160,9 +161,9 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
                 type="button"
                 aria-label={name}
                 onClick={onClick}
-                className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold transition-colors sm:flex-none sm:px-6 ${
-                  i === 0 ? 'bg-(--kind) text-white hover:brightness-110' : 'bg-(--kind)/12 text-(--kind) hover:bg-(--kind)/20'
-                } ${i === 0 ? 'sm:ml-auto' : ''}`}
+                className={`flex flex-1 items-center justify-center gap-2 py-3 text-sm font-semibold transition [--pad:var(--kind)] hover:brightness-95 sm:flex-none sm:px-6 ${
+                  i === 0 ? 'pad-on sm:ml-auto' : 'pad'
+                }`}
               >
                 <Icon aria-hidden className="size-4.5" />
                 {label}
@@ -177,6 +178,21 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
 function ImagePane({ bytes, mime, alt, scanning, onEdit }: { bytes: Uint8Array; mime: string; alt: string; scanning: boolean; onEdit: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  // Two fingers zoom around the point between them; one finger pans a zoomed image.
+  const gestures = useTouchGestures({
+    onPinch: (k, dx, dy, at) => {
+      const el = scrollerRef.current;
+      const img = imgRef.current;
+      if (!el || !img?.naturalWidth) return;
+      const fit = Math.min(el.clientWidth / img.naturalWidth, el.clientHeight / img.naturalHeight);
+      const now = zoom === 'fit' ? fit : zoom;
+      const next = Math.max(fit, Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1]!, now * k));
+      zoomScroller(el, next / now, at, dx, dy, () => setZoom(next <= fit * 1.01 ? 'fit' : next));
+    },
+    onPan: (dx, dy) => scrollerRef.current?.scrollBy(-dx, -dy),
+  });
 
   useEffect(() => {
     const u = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime }));
@@ -206,13 +222,16 @@ function ImagePane({ bytes, mime, alt, scanning, onEdit }: { bytes: Uint8Array; 
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
-          className="min-h-0 flex-1 overflow-auto bg-[repeating-conic-gradient(#0000_0_25%,#ffffff0a_0_50%)] bg-[length:16px_16px]"
+          ref={scrollerRef}
+          {...gestures.handlers}
+          className="min-h-0 flex-1 touch-none overflow-auto bg-[repeating-conic-gradient(#0000_0_25%,#ffffff0a_0_50%)] bg-[length:16px_16px]"
           onWheel={(e) => {
             if (e.ctrlKey) step(e.deltaY < 0 ? 1 : -1);
           }}
         >
           {url && (
             <img
+              ref={imgRef}
               src={url}
               alt={alt}
               style={zoom === 'fit' ? undefined : { width: `calc(var(--natural-w) * ${zoom})`, maxWidth: 'none' }}
@@ -419,25 +438,33 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow, onEdit }: { id:
       <ImagePane bytes={bytes} mime={mime} alt={alt} scanning={scanning} onEdit={onEdit} />
       <QrBar bytes={bytes} mime={mime} />
       <section aria-label="Text in image" className="flex max-h-[45vh] shrink-0 flex-col border-t border-line text-sm">
+        {/* One row on a phone: the actions there show only their icons (Copy keeps a word). */}
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-muted">
           <ScanText aria-hidden className="size-4 shrink-0" />
-          <span className="font-semibold text-ink">Text in image</span>
-          <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          <span className="font-semibold text-ink">Text<span className="max-sm:hidden"> in image</span></span>
+          <span className="ml-auto flex items-center justify-end gap-1.5">
             <ScanLanguagePicker value={language} disabled={scanning} onChange={(v) => void pickLanguage(v)} />
             {text === '' && !scanning && <span>No text found</span>}
             {text !== undefined && (
-              <button type="button" onClick={() => void copyText(true)} disabled={scanning} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink disabled:opacity-50">
-                <RefreshCw aria-hidden className="size-4" /> Scan again
+              <button type="button" aria-label="Scan again" title="Scan again" onClick={() => void copyText(true)} disabled={scanning} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink disabled:opacity-50 max-sm:px-2">
+                <RefreshCw aria-hidden className="size-4" /> <span className="max-sm:hidden">Scan again</span>
               </button>
             )}
             {open && (
-              <button type="button" aria-label="Close text" onClick={() => setShown(false)} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink">
-                <X aria-hidden className="size-4" /> Close
+              <button type="button" aria-label="Close text" title="Close text" onClick={() => setShown(false)} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink max-sm:px-2">
+                <X aria-hidden className="size-4" /> <span className="max-sm:hidden">Close</span>
               </button>
             )}
             {text !== '' && (
-              <button type="button" onClick={() => void copyText()} disabled={scanning || (text !== undefined && !draft.trim())} className="flex items-center gap-1.5 rounded-full px-3 py-1 ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50">
-                {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />} {scanning ? 'Scanning…' : copied ? 'Copied' : 'Copy text'}
+              <button
+                type="button"
+                aria-label={scanning ? 'Scanning…' : copied ? 'Copied' : 'Copy text'}
+                onClick={() => void copyText()}
+                disabled={scanning || (text !== undefined && !draft.trim())}
+                className="flex items-center gap-1.5 rounded-full px-3 py-1 whitespace-nowrap ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50"
+              >
+                {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
+                {scanning ? 'Scanning…' : copied ? 'Copied' : <>Copy<span className="max-sm:hidden"> text</span></>}
               </button>
             )}
           </span>

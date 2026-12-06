@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -14,6 +15,7 @@ import { fileChunkStore } from './chunkStore';
 import { ElectronClipboardProvider, rawFormat, type ClipboardLike, type ClipboardProvider, type FileRef } from './clipboard/provider';
 import { DesktopCore, type ClipboardWrite } from './core';
 import { registerIpc, type IpcMainLike } from './ipc';
+import { cannotElevate, relaunchAfterExit } from './relaunch';
 import { watchScreenshots } from './screenshot/watcher';
 import { loadSettings, saveSettings, Settings } from './settings';
 import { CLIPPLY_PATH, formatStringArray, installGnomeShortcut, parseStringArray } from './shortcuts/gnome';
@@ -486,6 +488,23 @@ describe('DesktopCore + IPC', () => {
     await expect(handlers.get('clips:recognize-image')!({ senderFrame: { url: 'file:///x' } }, Uint8Array.of(0xff, 0xd8, 0xff, 0, 0, 0, 0, 0, 0))).rejects.toThrow(/invalid arguments/);
     expect(await list({ senderFrame: { url: 'file:///app/index.html' } }, {})).toEqual({ items: [], total: 0 });
     await expect(handlers.get('clips:body')!({ senderFrame: { url: 'file:///x' } }, uuidv7())).rejects.toThrow(/ItemNotFoundError/);
+  });
+});
+
+describe('restarting after an update', () => {
+  it('starts the new instance only after the old process has exited', async () => {
+    const old = spawn('sleep', ['0.6']);
+    const marker = join(tmp, 'started');
+    relaunchAfterExit([marker], old.pid!, 'touch');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(existsSync(marker)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 3000 });
+  });
+
+  it('knows when pkexec cannot ask for the admin password', () => {
+    expect(cannotElevate(() => 'Name:\tclipply\nNoNewPrivs:\t1\nSeccomp:\t0\n')).toBe(true);
+    expect(cannotElevate(() => 'Name:\tclipply\nNoNewPrivs:\t0\n')).toBe(false);
+    expect(cannotElevate(() => { throw new Error('no /proc'); })).toBe(false);
   });
 });
 

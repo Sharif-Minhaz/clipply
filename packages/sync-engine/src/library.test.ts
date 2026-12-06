@@ -153,6 +153,24 @@ describe('ClipLibrary', () => {
     expect(fresh.corruptCount).toBe(1);
   });
 
+  it('loads the newest clips first, and a change made while the rest load is kept', async () => {
+    for (let i = 0; i < 130; i++) await lib.capture({ type: 'text', text: `clip ${i}` });
+    const oldest = lib.list().at(-1)!;
+    const fresh = new ClipLibrary({ db, keyring: () => ring, deviceId: DEVICE, now: () => clock++ });
+    let first = 0;
+    let favorited: Promise<void> = Promise.resolve();
+    const loaded = fresh.load(() => {
+      first = fresh.list().length;
+      // The oldest clip is not indexed yet; favoriting it now must survive the page that reads it.
+      favorited = fresh.setFlags(oldest.id, { favorite: true });
+    });
+    await loaded;
+    await favorited;
+    expect(first).toBe(100);
+    expect(fresh.list()).toHaveLength(130);
+    expect(fresh.list().find((v) => v.id === oldest.id)!.meta.favorite).toBe(true);
+  });
+
   it('downloads a remote body once when a copy races a background prefetch', async () => {
     const { id } = (await lib.capture({ type: 'image', mime: 'image/png', data: Uint8Array.of(9, 8, 7) }))!;
     const row = await itemRepo(db).get(id);
