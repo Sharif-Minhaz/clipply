@@ -106,19 +106,11 @@ function repo() {
   return m ? { owner: m[1], name: m[2] } : fail(`origin is not a GitHub remote: ${url}`);
 }
 
-function checkApiUrl(file, key) {
-  const value = existsSync(file) ? new RegExp(`^${key}=(.*)$`, 'm').exec(readFileSync(file, 'utf8'))?.[1]?.trim() : undefined;
-  if (!value) fail(`${key} is not set in ${file}; a release build would not reach your API`);
-  if (/localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.|^http:/.test(value)) fail(`${key}=${value} in ${file} looks like a dev server`);
-}
-
 function preflightBuild(targets) {
   if (targets.includes('android')) {
     if (!existsSync(P.keystore)) fail(`missing ${P.keystore}: the APK would be unsigned and uninstallable (see scripts/release.mjs header / docs).`);
-    checkApiUrl(join(ROOT, 'apps/mobile/.env'), 'VITE_API_URL');
     javaHome();
   }
-  if (targets.includes('linux') || targets.includes('windows')) checkApiUrl(join(ROOT, 'apps/desktop/.env'), 'MAIN_VITE_API_URL');
 }
 
 function preflightGit() {
@@ -175,8 +167,14 @@ function run(name, cmd, args, env) {
 }
 
 /** Child env without the GitHub token, so electron-builder can never publish on its own. */
+/**
+ * Public builds never carry a server address, whatever apps/desktop/.env and apps/mobile/.env hold for personal builds: every
+ * install would otherwise talk to that server. Vite lets these (empty) variables override .env files.
+ */
+const NO_SERVER = { MAIN_VITE_API_URL: '', VITE_API_URL: '' };
+
 function buildEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
+  const env = { ...process.env, ...extra, ...NO_SERVER };
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
   return env;

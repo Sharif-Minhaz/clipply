@@ -6,7 +6,7 @@ A release can be built in two ways. Both run the same steps from [scripts/releas
 |---|---|---|
 | Command | `npm run publish:ci [-- patch\|minor\|major\|x.y.z]` | `npm run publish [-- patch\|minor\|major\|x.y.z]` |
 | Builds on | GitHub Actions (`.github/workflows/release.yml`) | Your machine |
-| Needs locally | `.env.release` token | `.env.release` token, `apps/*/.env`, keystore, JDK 21, Android SDK |
+| Needs locally | `.env.release` token | `.env.release` token, keystore, JDK 21, Android SDK |
 | Windows installer | Yes | No (unless you run `release:build:windows` on a Windows machine) |
 | Build provenance (attestation) | Yes | No |
 
@@ -41,14 +41,15 @@ Open **Settings → Environments → release → Environment secrets → Add sec
 
 The base64 text is as sensitive as the `.jks` file. Paste it only into the GitHub secret field, and don't save it to a file or send it in chat.
 
-### 4. Add the variables (same environment, **Environment variables**)
+### 4. No server address
 
-| Variable | Value from |
-|---|---|
-| `MAIN_VITE_API_URL` | Optional default server address for the desktop app; leave unset for self-hosted builds |
-| `VITE_API_URL` | The same for the Android app |
+Release builds never contain a server address, so a published app does not talk to anyone's server
+until its user enters their own in Settings, Server. `scripts/release.mjs` builds with `MAIN_VITE_API_URL`
+and `VITE_API_URL` set to empty, which overrides `apps/desktop/.env` and `apps/mobile/.env`. Those files
+only affect builds you make for yourself (`npm run desktop:dist`, `npm run android:debug`). Don't add the
+two variables to the `release` environment: the workflow ignores them.
 
-The workflow writes these into `apps/desktop/.env`, `apps/mobile/.env` and `keystore.properties` on the runner. The runner is deleted when the job ends. Nothing is committed.
+The workflow writes only `keystore.properties` and the keystore on the runner. The runner is deleted when the job ends. Nothing is committed.
 
 ### 5. Give your local token Actions access
 
@@ -76,10 +77,10 @@ On GitHub the workflow runs three jobs. `build` (Linux + Android, steps 1–5 be
 
 1. Refuses to run unless it was started on a `v*` tag that matches the version in `apps/desktop/package.json`.
 2. Installs Node 24 and JDK 21 (with npm and Gradle caches), then runs `npm ci`.
-3. Writes the `.env` files and keystore from the environment, failing with a clear message if any value is missing.
-4. Runs `node scripts/release.mjs build`. This includes the same checks as locally: no unsigned APK and no dev-server API URL.
+3. Writes the keystore from the environment, failing with a clear message if any value is missing.
+4. Runs `node scripts/release.mjs build`, with the same checks as locally (no unsigned APK). The builds contain no server address.
 5. Checks that the APK's signing certificate is the Clipply release key (the SHA-256 digest in README.md).
-   The `windows` job does the same checks on `windows-latest`, writes only `apps/desktop/.env`, and runs `node scripts/release.mjs build windows` (NSIS installer, not code-signed yet, so SmartScreen warns on first run).
+   The `windows` job does the same checks on `windows-latest` and runs `node scripts/release.mjs build windows` (NSIS installer, not code-signed yet, so SmartScreen warns on first run).
 6. Downloads both jobs' files and creates the build provenance attestation for the AppImage, deb, APK and exe.
 7. Runs `node scripts/release.mjs upload`: a draft release, `SHA256SUMS`, then publish. On CI it refuses to publish without the Windows files.
 
@@ -93,7 +94,7 @@ Use this when GitHub Actions is down, or when you'd rather build on your own mac
 npm run publish               # same version arguments as above
 ```
 
-It needs the files you already have: `apps/mobile/android/keystore.properties` and `clipply-release.jks`, `apps/desktop/.env`, `apps/mobile/.env`, `.env.release`, JDK 21 and the Android SDK. A local release has no provenance attestation. The checksums and APK signature work exactly as before.
+It needs the files you already have: `apps/mobile/android/keystore.properties` and `clipply-release.jks`, `.env.release`, JDK 21 and the Android SDK. A local release has no provenance attestation. The checksums and APK signature work exactly as before.
 
 The individual steps still work on their own: `release:bump`, `release:build` (or `:linux` / `:android` / `:windows`, the last on Windows only), `release:tag`, `release:push`, `release:upload`.
 

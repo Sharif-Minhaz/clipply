@@ -53,11 +53,9 @@ jobs:
 
       - run: npm ci
 
-      - name: Write build config and signing key
+      # Public builds carry no server address (scripts/release.mjs blanks it): people enter their own server in the app.
+      - name: Write signing key
         env:
-          # Optional default server address; empty: people enter their own server in the app.
-          MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -66,8 +64,6 @@ jobs:
           for k in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             [ -n "${!k}" ] || { echo "::error::$k is not set in the release environment (see docs/release.md)"; exit 1; }
           done
-          printf 'MAIN_VITE_API_URL=%s\n' "$MAIN_VITE_API_URL" > apps/desktop/.env
-          printf 'VITE_API_URL=%s\n' "$VITE_API_URL" > apps/mobile/.env
           cd apps/mobile/android
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > clipply-release.jks
           printf 'storeFile=clipply-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
@@ -116,12 +112,6 @@ jobs:
       - run: npm ci
         env:
           MONGOMS_DISABLE_POSTINSTALL: '1'
-
-      - name: Write build config
-        env:
-          # Optional default server address; empty: people enter their own server in the app.
-          MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
-        run: printf 'MAIN_VITE_API_URL=%s\n' "$MAIN_VITE_API_URL" > apps/desktop/.env
 
       - name: Build Windows installer
         run: node scripts/release.mjs build windows
