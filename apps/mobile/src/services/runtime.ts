@@ -397,7 +397,7 @@ export async function boot(): Promise<Runtime> {
   const accountClient: AccountClient = {
     status: async () => account.getStatus(),
     onStatus: (cb) => account.onStatus(cb),
-    signIn: (code) => account.signIn(code),
+    signIn: (how) => account.signIn(how),
     joinCode: () => account.joinCode(),
     signOut: () => account.signOut(),
     syncNow: () => account.sync(),

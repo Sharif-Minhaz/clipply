@@ -6,7 +6,7 @@ import { htmlToText } from '@clipply/sync-engine/html';
 
 import { useClipply } from './client';
 import { isPendingId } from './optimistic';
-import { useClipList, useLinkPreview, useLongPress, useThumbUrl } from './hooks';
+import { busyClick, useBusy, useClipList, useLinkPreview, useLongPress, useThumbUrl } from './hooks';
 import { MenuSheet } from './menuSheet';
 import { formatBytes, formatRelative } from './time';
 
@@ -149,7 +149,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
   const KindIcon = KIND_ICON[meta.kind];
   const thumb = useThumbUrl(item.id, item.hasThumb);
   const link = useLinkPreview(item.id, meta.kind === 'url');
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useBusy();
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState(false);
   const isFile = meta.kind === 'file';
@@ -172,14 +172,6 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
-  };
-  const act = (fn: () => Promise<void>) => async (): Promise<void> => {
-    setBusy(true);
-    try {
-      await fn();
-    } finally {
-      setBusy(false);
-    }
   };
   // `detail` is 0 when Enter/Space (not a pointer) clicked the button.
   const pick = (e: MouseEvent<HTMLButtonElement>): void => {
@@ -218,7 +210,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
           <span className={deviceName ? 'min-w-0 truncate @lg:ml-auto' : 'ml-auto shrink-0 whitespace-nowrap'}>
             {copying || pending ? (
               <span role="status" className="flex items-center gap-1 font-semibold text-accent">
-                <span aria-hidden className="size-3.5 animate-spin rounded-full border-2 border-accent border-t-transparent" /> {pending ? 'Saving…' : 'Copying…'}
+                <Spinner className="size-3.5 border-accent" /> {pending ? 'Saving…' : 'Copying…'}
               </span>
             ) : copied ? (
               <span role="status" className="flex items-center gap-1 font-semibold text-accent"><Check aria-hidden className="size-4" /> Copied</span>
@@ -236,13 +228,13 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
       <button
         type="button"
         data-clip-primary
-        onClick={onSelect ?? pick}
-        disabled={(busy || pending) && !onSelect}
+        {...busyClick(busy && !onSelect, onSelect ?? pick)}
+        disabled={pending && !onSelect}
         {...(onSelect ? { 'aria-pressed': !!selected } : {})}
         title={onSelect ? undefined : isFile ? 'Click to save' : isLink ? 'Click to copy, Ctrl+click to open' : 'Click to copy'}
         aria-label={`${onSelect ? 'Select' : isFile ? 'Save' : 'Copy'} ${KIND_LABEL[meta.kind].toLowerCase()} item`}
         {...(isLink ? hold : {})}
-        className="col-span-2 block w-full min-w-0 cursor-pointer scroll-mt-40 scroll-mb-6 rounded-lg py-0.5 text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-default pointer-coarse:select-none sm:col-span-1 sm:col-start-2"
+        className="col-span-2 block w-full min-w-0 cursor-pointer scroll-mt-40 scroll-mb-6 rounded-lg py-0.5 text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:cursor-default aria-disabled:cursor-default pointer-coarse:select-none sm:col-span-1 sm:col-start-2"
       >
         {meta.kind === 'image' ? (
           thumb ? (
@@ -268,15 +260,14 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
       </button>
 
       {!onSelect && !pending && <footer className="col-span-2 -ml-2 flex items-center gap-0.5 sm:col-span-1 sm:col-start-2">
-        {meta.kind === 'image' && <IconButton icon={Download} label="Save" disabled={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />}
-        {meta.kind === 'image' && onOpen && <IconButton icon={ScanText} label="Copy text from image" disabled={busy} onClick={() => onOpen(item, 'scan')} />}
-        <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} disabled={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />
-        <IconButton icon={Trash} label="Delete" danger disabled={busy} onClick={act(() => client.remove([item.id]))} />
+        {meta.kind === 'image' && <IconButton icon={Download} label="Save" busy={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />}
+        {meta.kind === 'image' && onOpen && <IconButton icon={ScanText} label="Copy text from image" busy={busy} onClick={() => onOpen(item, 'scan')} />}
+        <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} busy={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />
+        <IconButton icon={Trash} label="Delete" danger busy={busy} onClick={act(() => client.remove([item.id]))} />
         <button
           type="button"
-          disabled={busy}
-          onClick={pick}
-          className="pad ml-auto flex items-center gap-1.5 px-4 py-1.5 text-sm font-semibold transition [--pad:var(--kind)] hover:brightness-95 disabled:opacity-50 max-sm:gap-1 max-sm:px-3.5 max-sm:py-1.5 max-sm:text-[0.8125rem]"
+          {...busyClick(busy, pick)}
+          className="pad ml-auto flex items-center gap-1.5 px-4 py-1.5 text-sm font-semibold transition [--pad:var(--kind)] hover:brightness-95 aria-disabled:opacity-50 max-sm:gap-1 max-sm:px-3.5 max-sm:py-1.5 max-sm:text-[0.8125rem]"
         >
           {isFile ? <Download aria-hidden className="size-4 max-sm:size-3.5" /> : <Copy aria-hidden className="size-4 max-sm:size-3.5" />}
           {isFile ? 'Save' : 'Copy'}
@@ -326,6 +317,11 @@ export function ScrollToTop({ target, className }: { target: RefObject<HTMLEleme
   );
 }
 
+/** A turning ring for work in progress; `className` sets its size and border color. */
+export function Spinner({ className = 'size-4 border-accent' }: { className?: string }) {
+  return <span aria-hidden className={`shrink-0 animate-spin rounded-full border-2 border-t-transparent ${className}`} />;
+}
+
 export function IconButton(props: {
   icon: ComponentType<LucideProps>;
   label: string;
@@ -333,6 +329,8 @@ export function IconButton(props: {
   pressed?: boolean;
   danger?: boolean;
   disabled?: boolean;
+  /** Another action is running: clicks are ignored, but the button keeps focus (see `useBusy`). */
+  busy?: boolean;
   /** A soft square behind the icon, for an action that stands alone. */
   tile?: boolean;
 }) {
@@ -342,10 +340,10 @@ export function IconButton(props: {
       type="button"
       title={props.label}
       aria-label={props.label}
-      onClick={props.onClick}
+      {...busyClick(!!props.busy, props.onClick)}
       disabled={props.disabled}
       {...(props.pressed !== undefined ? { 'aria-pressed': props.pressed } : {})}
-      className={`flex size-8 items-center justify-center transition disabled:opacity-50 ${
+      className={`flex size-8 items-center justify-center transition disabled:opacity-50 aria-disabled:opacity-50 ${
         props.tile ? 'pad hover:brightness-95' : `rounded-full hover:bg-surface ${props.danger ? 'text-muted hover:text-danger' : props.pressed ? 'text-accent' : 'text-muted hover:text-ink'}`
       }`}
     >
@@ -358,14 +356,15 @@ export function IconButton(props: {
  * A pill-shaped native select that runs an action when picked, then shows its placeholder again ("Transform…", "Export…").
  * With `value` it keeps showing the current choice instead (the language of a text scan).
  */
-export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, disabled, value }: {
+export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, busy, value }: {
   icon: ComponentType<LucideProps>;
   label: string;
   placeholder?: string;
   value?: string;
   groups: ReadonlyArray<{ label?: string; options: ReadonlyArray<{ value: string; label: string }> }>;
   onPick: (value: string) => void;
-  disabled?: boolean;
+  /** Its action is running: picks are ignored, but the select keeps focus (see `useBusy`). */
+  busy?: boolean;
 }) {
   const options = (list: ReadonlyArray<{ value: string; label: string }>): ReactNode => list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>);
   const shown = value === undefined ? placeholder : groups.flatMap((g) => g.options).find((o) => o.value === value)?.label;
@@ -374,7 +373,7 @@ export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, d
   return (
     <label
       title={label}
-      className="relative flex min-w-0 shrink-0 items-center gap-1.5 rounded-full py-1.5 pr-2.5 pl-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent hover:text-ink has-[select:disabled]:opacity-50 max-sm:px-2.5"
+      className="relative flex min-w-0 shrink-0 items-center gap-1.5 rounded-full py-1.5 pr-2.5 pl-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent hover:text-ink has-[select[aria-disabled=true]]:opacity-50 max-sm:px-2.5"
     >
       <Icon aria-hidden className="size-4 shrink-0" />
       <span aria-hidden className="truncate text-ink max-sm:hidden">{shown}</span>
@@ -382,9 +381,9 @@ export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, d
       <select
         aria-label={label}
         value={value ?? ''}
-        disabled={disabled}
-        onChange={(e) => onPick(e.target.value)}
-        className="absolute inset-0 size-full cursor-pointer opacity-0 disabled:cursor-default"
+        aria-disabled={busy || undefined}
+        onChange={(e) => !busy && onPick(e.target.value)}
+        className="absolute inset-0 size-full cursor-pointer opacity-0 aria-disabled:cursor-default"
       >
         {value === undefined && <option value="" disabled>{placeholder}</option>}
         {groups.map((g, i) => (g.label ? <optgroup key={g.label} label={g.label}>{options(g.options)}</optgroup> : <Fragment key={i}>{options(g.options)}</Fragment>))}
@@ -591,16 +590,8 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
   const name = isFile ? meta.file?.name ?? 'File' : meta.title ?? 'Image';
   const KindIcon = KIND_ICON[meta.kind];
   const pending = isPendingId(item.id);
-  const [busy, setBusy] = useState(false);
+  const { busy, act } = useBusy();
   const [copied, setCopied] = useState(false);
-  const act = (fn: () => Promise<void>) => async (): Promise<void> => {
-    setBusy(true);
-    try {
-      await fn();
-    } finally {
-      setBusy(false);
-    }
-  };
   const copy = act(async () => {
     await client.copy(item.id);
     setCopied(true);
@@ -661,10 +652,10 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
         <div aria-hidden className="mt-auto h-9" />
       ) : (
         <footer className="mt-auto flex items-center gap-0.5 px-1 pb-1">
-          {!isFile && <IconButton icon={Copy} label="Copy" disabled={busy} onClick={() => void copy()} />}
-          <IconButton icon={Download} label="Download" disabled={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />
-          <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} disabled={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />
-          <span className="ml-auto"><IconButton icon={Trash} label="Delete" danger disabled={busy} onClick={act(() => client.remove([item.id]))} /></span>
+          {!isFile && <IconButton icon={Copy} label="Copy" busy={busy} onClick={() => void copy()} />}
+          <IconButton icon={Download} label="Download" busy={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />
+          <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} busy={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />
+          <span className="ml-auto"><IconButton icon={Trash} label="Delete" danger busy={busy} onClick={act(() => client.remove([item.id]))} /></span>
         </footer>
       )}
     </article>

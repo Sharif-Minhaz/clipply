@@ -66,7 +66,7 @@ Token sharing: the worker may rotate the refresh token; `AccountController` re-r
 
 ## Not verified yet
 
-- Sign-in with an invite code and sync against a real server.
+- Sign-in with the server password and sync against a real server.
 - The Quick Settings tile tap (`cmd statusbar click-tile` did not deliver `onClick` on the emulator); image shares from another app; `UploadWorker` against a live API.
 - A real device's Doze/App Standby over hours (Battery Historian).
 - Phase 8 additions (sharing non-image files, backup export/import and Save via the system pickers) compile and are covered by shared-code tests, but were not exercised on the emulator.

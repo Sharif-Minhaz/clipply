@@ -155,7 +155,7 @@ vercel.ts (cached MongoClient + app per warm instance)  |  local.ts (dev)
 
 | Module | Endpoints | Notes |
 |---|---|---|
-| `auth/` | `POST /invite`, `/refresh`, `/logout`; `invites.ts` (codes) | `tokens.ts`: 15-min JWT, rotating 90-day refresh token stored as SHA-256 hash; replay revokes |
+| `auth/` | `POST /password`, `/join`, `/refresh`, `/logout`; `joinCodes.ts` | `tokens.ts`: 15-min JWT, rotating 90-day refresh token stored as SHA-256 hash; replay revokes |
 | `devices/` | `GET /`, `PATCH /:id`, `POST /:id/revoke` | Revoke marks its sessions revoked, deletes its envelope |
 | `vault/` | `GET /state`, `POST /init`, `GET /envelope`, `POST /claim/:deviceId`, `GET /enrollment`, `POST /envelopes`, `POST /recover` | Relays sealed, signed envelopes; checks signer is authorized |
 | `sync/` | `GET /head`, `GET /pull`, `POST /push` | `service.ts`: `applyPush` (conflict / stale epoch / idempotency), `pull` |

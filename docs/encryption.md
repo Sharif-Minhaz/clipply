@@ -4,7 +4,7 @@ Status: **implemented**. Primitives in `packages/crypto`; protocol (create vault
 
 ## 1. Goals
 
-The server operator, database admin, hosting provider or anyone with a MongoDB/Cloudinary dump cannot read clipboard content, titles, flags or types. A sign-in code (an invite or a join code) identifies the account only; it never grants vault access and is never key material.
+The server operator, database admin, hosting provider or anyone with a MongoDB/Cloudinary dump cannot read clipboard content, titles, flags or types. Signing in (server password or join code) identifies the account only; it never grants vault access and is never key material.
 
 ## 2. Primitives (libsodium)
 

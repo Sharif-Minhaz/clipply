@@ -65,7 +65,7 @@ export const selectClass =
 
 /** Buttons used across settings and account screens. */
 export const buttonClass = {
-  plain: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap border border-line bg-raised px-3.5 py-2 text-sm font-semibold text-ink transition-colors hover:border-muted/60 hover:bg-surface disabled:opacity-50',
-  primary: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap bg-accent px-3.5 py-2 text-sm font-semibold text-raised transition-opacity hover:opacity-90 disabled:opacity-50',
-  danger: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap border border-danger/40 px-3.5 py-2 text-sm font-semibold text-danger transition-colors hover:bg-danger/10 disabled:opacity-50',
+  plain: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap border border-line bg-raised px-3.5 py-2 text-sm font-semibold text-ink transition-colors hover:border-muted/60 hover:bg-surface disabled:opacity-50 aria-disabled:opacity-50',
+  primary: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap bg-accent px-3.5 py-2 text-sm font-semibold text-raised transition-opacity hover:opacity-90 disabled:opacity-50 aria-disabled:opacity-50',
+  danger: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap border border-danger/40 px-3.5 py-2 text-sm font-semibold text-danger transition-colors hover:bg-danger/10 disabled:opacity-50 aria-disabled:opacity-50',
 };

@@ -1,4 +1,4 @@
-import type { ClipKind, OcrLanguage } from '@clipply/shared-schemas';
+import type { ClipKind, OcrLanguage, SignInInput } from '@clipply/shared-schemas';
 import type { AccountStatus, ClipPage, ClipView, DeviceInfo, LinkPreview, ListFilter, ManualInput, StorageStats, UpdateState } from '@clipply/sync-engine';
 
 import type { Settings, SettingsPatch } from '../main/settings';
@@ -133,7 +133,7 @@ export interface DesktopApi {
   account: {
     status(): Promise<AccountStatus>;
     onStatus(cb: () => void): () => void;
-    signIn(code: string): Promise<{ recoveryKey?: string }>;
+    signIn(how: SignInInput): Promise<{ recoveryKey?: string }>;
     joinCode(): Promise<{ code: string; expiresAt: number }>;
     signOut(): Promise<void>;
     syncNow(): Promise<void>;

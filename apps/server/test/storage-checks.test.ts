@@ -21,7 +21,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const base = { MONGODB_URI: 'mongodb://x', JWT_SECRET: 'x'.repeat(40), CRON_SECRET: 'c'.repeat(20) };
+const base = { MONGODB_URI: 'mongodb://x', JWT_SECRET: 'x'.repeat(40), SIGNUP_PASSWORD: 'p'.repeat(12), CRON_SECRET: 'c'.repeat(20) };
 const cloudinary = loadConfig({ ...base, CLOUDINARY_CLOUD_NAME: 'demo', CLOUDINARY_API_KEY: 'key', CLOUDINARY_API_SECRET: 'top-secret' });
 const answer = (status: number) => (async () => new Response('{}', { status })) as unknown as typeof fetch;
 

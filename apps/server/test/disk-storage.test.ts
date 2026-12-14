@@ -32,7 +32,7 @@ const uploadTo = (url: string, fields: Record<string, string>, data: Buffer) => 
 
 describe('disk storage', () => {
   it('requires the Cloudinary variables only when STORAGE=cloudinary', () => {
-    const env = { MONGODB_URI: 'mongodb://x', JWT_SECRET: 'x'.repeat(40), CRON_SECRET: 'c'.repeat(20) };
+    const env = { MONGODB_URI: 'mongodb://x', JWT_SECRET: 'x'.repeat(40), SIGNUP_PASSWORD: 'p'.repeat(12), CRON_SECRET: 'c'.repeat(20) };
     expect(() => loadConfig(env)).toThrow(/CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET/);
     expect(loadConfig({ ...env, STORAGE: 'disk', CLOUDINARY_CLOUD_NAME: '' }).STORAGE_DIR).toBe('/data/blobs');
   });

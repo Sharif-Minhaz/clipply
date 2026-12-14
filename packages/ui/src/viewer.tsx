@@ -3,8 +3,8 @@ import { Check, Copy, Download, ExternalLink, Maximize, Pencil, QrCode, RefreshC
 import type { ClipView } from '@clipply/sync-engine';
 
 import { useClipply } from './client';
-import { useTouchGestures, zoomScroller } from './hooks';
-import { ActionSelect, IconButton, KIND_ICON, KIND_LABEL } from './components';
+import { busyClick, useTouchGestures, zoomScroller } from './hooks';
+import { ActionSelect, IconButton, KIND_ICON, KIND_LABEL, Spinner } from './components';
 import { ImageEditor } from './imageEditor';
 import { ImageExport } from './imageExport';
 import { decode } from './imageTools';
@@ -245,7 +245,7 @@ function ImagePane({ bytes, mime, alt, scanning, onEdit }: { bytes: Uint8Array; 
             {/* A glowing band sweeps down the image; reduced motion keeps only the tint and the label. */}
             <div aria-hidden className="absolute inset-0 border-b-2 border-clip bg-linear-to-b from-transparent via-clip/10 to-clip/35 shadow-[0_8px_28px_rgb(6_173_191/0.55)] motion-safe:animate-scan motion-reduce:hidden" />
             <span className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-frame/85 px-4 py-2 text-sm font-semibold whitespace-nowrap text-frame-ink shadow-lg">
-              <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-frame-ink border-t-transparent" /> Scanning for text…
+              <Spinner className="size-4 border-frame-ink" /> Scanning for text…
             </span>
           </div>
         )}
@@ -297,7 +297,7 @@ function TextPane({ id, text, mono, rich, onSaved }: { id: string; text: string;
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-sm text-muted">
         {editing ? (
           <>
-            <button type="button" onClick={() => void save()} disabled={saving} className="flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-50">
+            <button type="button" {...busyClick(saving, () => void save())} className="flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-semibold text-white aria-disabled:opacity-50">
               <Save aria-hidden className="size-4" /> Save
             </button>
             <button type="button" onClick={() => { setDraft(text); setEditing(false); }} className="rounded-full px-4 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
@@ -443,10 +443,10 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow, onEdit }: { id:
           <ScanText aria-hidden className="size-4 shrink-0" />
           <span className="font-semibold text-ink">Text<span className="max-sm:hidden"> in image</span></span>
           <span className="ml-auto flex items-center justify-end gap-1.5">
-            <ScanLanguagePicker value={language} disabled={scanning} onChange={(v) => void pickLanguage(v)} />
+            <ScanLanguagePicker value={language} busy={scanning} onChange={(v) => void pickLanguage(v)} />
             {text === '' && !scanning && <span>No text found</span>}
             {text !== undefined && (
-              <button type="button" aria-label="Scan again" title="Scan again" onClick={() => void copyText(true)} disabled={scanning} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink disabled:opacity-50 max-sm:px-2">
+              <button type="button" aria-label="Scan again" title="Scan again" {...busyClick(scanning, () => void copyText(true))} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink aria-disabled:opacity-50 max-sm:px-2">
                 <RefreshCw aria-hidden className="size-4" /> <span className="max-sm:hidden">Scan again</span>
               </button>
             )}
@@ -459,9 +459,9 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow, onEdit }: { id:
               <button
                 type="button"
                 aria-label={scanning ? 'Scanning…' : copied ? 'Copied' : 'Copy text'}
-                onClick={() => void copyText()}
-                disabled={scanning || (text !== undefined && !draft.trim())}
-                className="flex items-center gap-1.5 rounded-full px-3 py-1 whitespace-nowrap ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50"
+                {...busyClick(scanning, () => void copyText())}
+                disabled={text !== undefined && !draft.trim()}
+                className="flex items-center gap-1.5 rounded-full px-3 py-1 whitespace-nowrap ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50 aria-disabled:opacity-50"
               >
                 {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
                 {scanning ? 'Scanning…' : copied ? 'Copied' : <>Copy<span className="max-sm:hidden"> text</span></>}

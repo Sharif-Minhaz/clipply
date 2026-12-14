@@ -61,7 +61,7 @@ const api: DesktopApi = {
   account: {
     status: () => ipcRenderer.invoke(CH.accountStatus),
     onStatus: on(CH.accountChanged),
-    signIn: (code) => ipcRenderer.invoke(CH.signIn, code),
+    signIn: (how) => ipcRenderer.invoke(CH.signIn, how),
     joinCode: () => ipcRenderer.invoke(CH.joinCode),
     signOut: () => ipcRenderer.invoke(CH.signOut),
     syncNow: () => ipcRenderer.invoke(CH.syncNow),

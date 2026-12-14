@@ -64,7 +64,7 @@ export function createApp(d: AppDeps): Express {
 
   // Disk storage serves blobs itself; each request is authorized by its URL signature, not a bearer token.
   if (blobs.routes) v1.use('/storage/blob', rateLimit(store, 'blob', 600, 60, now), blobs.routes);
-  v1.use('/auth', rateLimit(store, 'auth', 30, 60, now), authRoutes({ store, jwtSecret: config.JWT_SECRET, now }));
+  v1.use('/auth', rateLimit(store, 'auth', 30, 60, now), authRoutes({ store, jwtSecret: config.JWT_SECRET, signupPassword: config.SIGNUP_PASSWORD, now }));
 
   const authed = Router();
   authed.use(auth(store, config.JWT_SECRET, now));

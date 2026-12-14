@@ -13,7 +13,7 @@ import {
 } from '@clipply/sync-engine';
 import type { EncryptedItem } from '@clipply/shared-schemas';
 
-import { encryptedItem, inviteFor, startHarness, type Harness } from './helpers';
+import { encryptedItem, credentialsFor, startHarness, type Harness } from './helpers';
 
 let h: Harness;
 let server: Server;
@@ -49,8 +49,8 @@ async function device(sub: string, ring: Keyring = createKeyring()): Promise<Sim
     return fetch(input, init);
   };
   const api = createApiClient({ baseUrl, getAccessToken: async () => token, fetch: recordingFetch });
-  const auth = await api.signInWithInvite({
-    code: await inviteFor(h, sub),
+  const auth = await api.signInWithPassword({
+    ...(await credentialsFor(h, sub)),
     device: { id: me.deviceId, name: `sim-${sub}`, platform: 'ubuntu', appVersion: '0.1.0', keys: pub },
   });
   token = auth.accessToken;

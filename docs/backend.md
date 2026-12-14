@@ -13,7 +13,8 @@ Status: **Phase 3 implemented** (`apps/server`). Express 5 + MongoDB driver 7 + 
 | Method & path | Auth | Purpose |
 |---|---|---|
 | `GET /health` | — | DB ping |
-| `POST /auth/invite` | rate-limited per IP | One-time code (owner's invite or a device's join code) + device registration → access JWT (15 min) + refresh token (90 days) |
+| `POST /auth/password` | rate-limited per IP | Account name + `SIGNUP_PASSWORD` (create the account, or join it as a waiting device) + device registration → access JWT (15 min) + refresh token (90 days) |
+| `POST /auth/join` | rate-limited per IP | A connected device's one-time join code + device registration → the same; the device waits for approval |
 | `POST /auth/refresh` | refresh token | Rotates the refresh token; replaying an old one revokes the session |
 | `POST /auth/logout` | refresh token | Revokes the session |
 | `GET /devices` | any device of the account | List devices |
@@ -35,7 +36,7 @@ Device authorization: the account's **first** device is authorized at sign-in; e
 | Collection | Key / indexes | Notes |
 |---|---|---|
 | `users` | `nameKey` unique | account `name`, `seq` counter, `keyEpoch`, `purgeFloor` |
-| `invites` | TTL on `expiresAt` | one-time codes, stored as SHA-256 hashes |
+| `join_codes` | TTL on `expiresAt` | one-time join codes, stored as SHA-256 hashes |
 | `devices` | `_id` = client device id; `userId` | public keys, status, timestamps |
 | `sessions` | `tokenHash` unique, `previousHash`, TTL `expiresAt` | SHA-256 of refresh tokens only |
 | `clipboard_items` | `_id` = `userId:itemId`; `{userId, seq}`; `{deleted, updatedAt}` | latest state + tombstones |

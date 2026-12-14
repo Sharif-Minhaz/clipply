@@ -5,6 +5,7 @@ import { ACCOUNT_DATA_AT_RISK } from '@clipply/shared-schemas';
 import type { AccountClient } from './account';
 import { useAccountStatus } from './accountStatus';
 import { errorText, friendlyError } from './errors';
+import { busyClick } from './hooks';
 import { buttonClass, SettingRow, SettingsSection } from './settings';
 
 /** Set once the first-run prompt was shown, so it does not come back on every start (Settings, Server opens it again). */
@@ -69,7 +70,7 @@ export function ServerDialog({ account, onClose }: { account: AccountClient; onC
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className={buttonClass.plain} onClick={onClose}>Cancel</button>
-            <button type="button" className={buttonClass.primary} disabled={busy || locked || !typed} onClick={save}>{busy ? 'Checking…' : 'Save'}</button>
+            <button type="button" className={buttonClass.primary} disabled={locked || !typed} {...busyClick(busy, save)}>{busy ? 'Checking…' : 'Save'}</button>
           </div>
         </div>
       </div>

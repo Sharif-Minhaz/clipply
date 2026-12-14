@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   AuthResponse, Device, DeviceList, JoinCodeResponse, DownloadUrlResponse, EnrollmentResponse, EnvelopeHistoryResponse, EnvelopeResponse, PullResponse, PushResponse,
   RecoverResponse, ServerItem, SyncHead, UploadSignatureResponse, VaultStateResponse,
-  type ClaimDeviceRequest, type ConfirmUploadRequest, type InviteSignInRequest, type InitVaultRequest, type PairDeviceRequest, type PublishEnvelopesRequest, type PushRequest,
+  type ClaimDeviceRequest, type ConfirmUploadRequest, type JoinSignInRequest, type PasswordSignInRequest, type InitVaultRequest, type PairDeviceRequest, type PublishEnvelopesRequest, type PushRequest,
   type RecoverRequest, type RefreshRequest, type UploadSignatureRequest,
 } from '@clipply/shared-schemas';
 
@@ -114,8 +114,9 @@ export function createApiClient(options: ApiClientOptions) {
     push: (body: PushRequest) => request('POST', '/v1/sync/push', PushResponse, body),
     getItem: (id: string) => request('GET', `/v1/items/${encodeURIComponent(id)}`, ServerItem),
 
-    // Auth calls carry no access token; the one-time code or the refresh token is the credential.
-    signInWithInvite: (body: InviteSignInRequest) => request('POST', '/v1/auth/invite', AuthResponse, body, false),
+    // Auth calls carry no access token; the server password, a join code or the refresh token is the credential.
+    signInWithPassword: (body: PasswordSignInRequest) => request('POST', '/v1/auth/password', AuthResponse, body, false),
+    signInWithJoinCode: (body: JoinSignInRequest) => request('POST', '/v1/auth/join', AuthResponse, body, false),
     refresh: (body: RefreshRequest) => request('POST', '/v1/auth/refresh', AuthResponse, body, false),
     logout: (body: RefreshRequest) => request('POST', '/v1/auth/logout', NoContent, body, false),
 

@@ -121,6 +121,33 @@ export function useStoredChoice<T extends string>(key: string, options: readonly
 }
 
 /**
+ * One action at a time: `act(fn)` gives a handler that runs `fn` with `busy` set, ignoring calls while another runs.
+ * Show `busy` with `aria-disabled`, not `disabled`: disabling the focused button drops focus to <body>, so
+ * the arrow keys would stop moving through clips after Enter.
+ */
+export function useBusy(): { busy: boolean; act: (fn: () => Promise<void>) => () => Promise<void> } {
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const act = (fn: () => Promise<void>) => async (): Promise<void> => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  return { busy, act };
+}
+
+/** Spread on a button that `busy` blocks: it ignores clicks and says so with `aria-disabled`, but keeps focus (see `useBusy`). */
+export function busyClick<H>(busy: boolean, onClick: H): { onClick: H | undefined; 'aria-disabled': true | undefined } {
+  return { onClick: busy ? undefined : onClick, 'aria-disabled': busy || undefined };
+}
+
+/**
  * Touch-and-hold (half a second, finger still) or a right-click calls `onLongPress`. The click that ends a hold is
  * swallowed, so holding a card does not also copy it.
  */

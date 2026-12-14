@@ -6,6 +6,7 @@ import { useClipply } from './client';
 import { formatBytes } from './time';
 import { buttonClass } from './settings';
 import { friendlyError } from './errors';
+import { busyClick } from './hooks';
 
 const LABEL: Record<ClipKind, string> = { text: 'Text', url: 'Links', html: 'Rich text', code: 'Code', image: 'Images', file: 'Files' };
 
@@ -102,22 +103,22 @@ export function BackupPanel({ actions }: { actions: BackupActions }) {
       <div className="flex gap-2 *:flex-1 sm:*:flex-none">
         <button
           type="button"
-          disabled={busy || !long || confirm !== passphrase}
-          onClick={() => run(async () => {
+          disabled={!long || confirm !== passphrase}
+          {...busyClick(busy, () => run(async () => {
             const r = await actions.exportBackup(passphrase);
             return r && `Exported ${r.count} items${r.skipped ? ` (${r.skipped} skipped: over 10 MB, or not available offline)` : ''}.`;
-          })}
+          }))}
           className={buttonClass.plain}
         >
           Export…
         </button>
         <button
           type="button"
-          disabled={busy || !long}
-          onClick={() => run(async () => {
+          disabled={!long}
+          {...busyClick(busy, () => run(async () => {
             const r = await actions.importBackup(passphrase);
             return r && `Imported ${r.imported} items; ${r.duplicates} were already here${r.failed ? `; ${r.failed} could not be read` : ''}.`;
-          })}
+          }))}
           className={buttonClass.plain}
         >
           Import…

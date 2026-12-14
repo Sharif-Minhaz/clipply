@@ -1,7 +1,7 @@
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { MIN_PASSPHRASE_LENGTH } from '@clipply/crypto';
-import { ClipKind, DeviceName, MAX_FILE_BYTES, OcrLanguages } from '@clipply/shared-schemas';
+import { ClipKind, DeviceName, MAX_FILE_BYTES, OcrLanguages, SignInInput } from '@clipply/shared-schemas';
 import { exportBackup, importBackup, MAX_CAPTURE_BYTES, type AccountController, type ClipLibrary, type UpdateChecker } from '@clipply/sync-engine';
 import type { Logger } from '@clipply/logger';
 
@@ -146,8 +146,8 @@ export function registerIpc(d: IpcDeps): void {
     return a;
   };
   handle(CH.accountStatus, z.tuple([]), () => acct().getStatus());
-  // AccountController checks the code itself (InviteCode) and explains what is wrong with it.
-  handle(CH.signIn, z.tuple([z.string().max(64)]), (code) => acct().signIn(code));
+  // AccountController checks the fields itself and explains what is wrong with them.
+  handle(CH.signIn, z.tuple([SignInInput]), (how) => acct().signIn(how));
   handle(CH.joinCode, z.tuple([]), () => acct().joinCode());
   handle(CH.signOut, z.tuple([]), () => acct().signOut());
   handle(CH.syncNow, z.tuple([]), () => acct().sync());

@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { InviteSignInRequest, RefreshRequest, type AuthResponse, type Device, type RegisterDeviceRequest } from '@clipply/shared-schemas';
+import { JoinSignInRequest, PasswordSignInRequest, RefreshRequest, type AuthResponse, type Device, type RegisterDeviceRequest } from '@clipply/shared-schemas';
 
 import type { DeviceDoc, Store, UserDoc } from '../../db';
 import { HttpError, parse } from '../../errors';
-import { findInvite, nameKey, spendInvite } from './invites';
+import { findJoinCode, nameKey, spendJoinCode } from './joinCodes';
 import { createSession, hash, revokeSessionByToken, rotateSession, signAccessToken } from './tokens';
 
 export function toDevice(d: DeviceDoc): Device {
@@ -18,28 +18,46 @@ export function toDevice(d: DeviceDoc): Device {
 export interface AuthDeps {
   store: Store;
   jwtSecret: string;
+  /** SIGNUP_PASSWORD: creates accounts and adds devices to them. */
+  signupPassword: string;
   now: () => number;
 }
 
 /**
- * Registers (or re-identifies) a device of `userId`. It is `pending` unless the account has no
- * authorized device yet; pending devices cannot touch vault data until an authorized device or the
- * recovery key enrolls them.
+ * Registers (or re-identifies) a device of `userId`. A new device is `authorized` only as the first
+ * device of an account it just created; every other one waits (`pending`) and cannot touch vault data
+ * until an authorized device or the recovery key enrolls it. A known device keeps its status.
  */
-async function registerDevice(store: Store, userId: string, body: RegisterDeviceRequest, existing: DeviceDoc | null, now: Date): Promise<DeviceDoc> {
+async function registerDevice(store: Store, userId: string, body: RegisterDeviceRequest, existing: DeviceDoc | null, firstDevice: boolean, now: Date): Promise<DeviceDoc> {
   if (existing) {
     // `os` arrived in 0.1.18: devices registered before learn theirs on their next sign-in.
     const os = body.os ? { os: body.os } : {};
     await store.c.devices.updateOne({ _id: existing._id }, { $set: { appVersion: body.appVersion, lastSeenAt: now, ...os } });
     return { ...existing, appVersion: body.appVersion, lastSeenAt: now, ...os };
   }
-  const hasAuthorized = (await store.c.devices.countDocuments({ userId, status: 'authorized' }, { limit: 1 })) > 0;
   const device: DeviceDoc = {
     _id: body.id, userId, name: body.name, platform: body.platform, ...(body.os ? { os: body.os } : {}), appVersion: body.appVersion, keys: body.keys,
-    status: hasAuthorized ? 'pending' : 'authorized', createdAt: now, lastSeenAt: now,
+    status: firstDevice ? 'authorized' : 'pending', createdAt: now, lastSeenAt: now,
   };
   await store.c.devices.insertOne(device);
   return device;
+}
+
+/**
+ * The device as already known to the server, after refusing what must not sign in: an id held by
+ * another account (`userId` null: a new account, so any known id), a removed device, or a reinstall
+ * reusing an id with new keys. Checked before anything is created or spent.
+ */
+async function knownDevice(store: Store, body: RegisterDeviceRequest, userId: string | null): Promise<DeviceDoc | null> {
+  const existing = await store.c.devices.findOne({ _id: body.id });
+  if (!existing) return null;
+  if (existing.userId !== userId) throw new HttpError(409, 'device_id_taken');
+  if (existing.status === 'revoked') throw new HttpError(403, 'device_revoked');
+  if (existing.keys.boxPublicKey !== body.keys.boxPublicKey || existing.keys.signPublicKey !== body.keys.signPublicKey) {
+    // Same id, different keys: a reinstall must register as a new device.
+    throw new HttpError(409, 'device_keys_mismatch');
+  }
+  return existing;
 }
 
 /** A new access token for this session, with the account and device the app shows. */
@@ -48,51 +66,58 @@ async function authResponse(d: AuthDeps, user: UserDoc, device: DeviceDoc, sessi
   return { accessToken: access.token, accessExpiresAt: access.expiresAt, refreshToken, user: { id: user._id, name: user.name }, device: toDevice(device) };
 }
 
-/** Accounts from Google sign-in, before invites, have no name: they are not carried over; their devices sign in again. */
+async function signedIn(d: AuthDeps, user: UserDoc, device: DeviceDoc): Promise<AuthResponse> {
+  const session = await createSession(d.store, user._id, device._id, d.now());
+  return authResponse(d, user, device, session.sessionId, session.refreshToken);
+}
+
+/** Accounts from Google sign-in, before names, have no name: they are not carried over; their devices sign in again. */
 const isCurrentAccount = (user: UserDoc | null): user is UserDoc => !!user?.name;
 
 /** Duplicate key: the unique account name was taken by a request that got there first. */
 const isDuplicate = (error: unknown): boolean => (error as { code?: number }).code === 11000;
 
+/** Compared as hashes, so neither the time taken nor the length gives the password away. */
+const samePassword = (given: string, expected: string): boolean =>
+  timingSafeEqual(createHash('sha256').update(given).digest(), createHash('sha256').update(expected).digest());
+
 export function authRoutes(d: AuthDeps): Router {
   const r = Router();
 
-  /**
-   * Signs in with a one-time code: an owner's invite creates the account and this becomes its first
-   * device; a join code adds this device to the account that issued it. Everything that can refuse
-   * the device is checked before the code is spent, so a refused device keeps a usable code.
-   */
-  r.post('/invite', async (req, res) => {
-    const body = parse(InviteSignInRequest, req.body);
+  /** The server password, with an account name: creates the account (`create`) or adds this device to it. */
+  r.post('/password', async (req, res) => {
+    const body = parse(PasswordSignInRequest, req.body);
+    if (!samePassword(body.password, d.signupPassword)) throw new HttpError(401, 'wrong_server_password');
     const now = new Date(d.now());
-    const invite = await findInvite(d.store, body.code, d.now());
-    if (!invite) throw new HttpError(401, 'invalid_invite');
+    const found = await d.store.c.users.findOne({ nameKey: nameKey(body.name) });
+    if (body.create && found) throw new HttpError(409, 'account_name_taken');
+    if (!body.create && !isCurrentAccount(found)) throw new HttpError(404, 'unknown_account');
+    const existing = await knownDevice(d.store, body.device, found?._id ?? null);
 
-    const existing = await d.store.c.devices.findOne({ _id: body.device.id });
-    if (existing && (invite.kind === 'account' || existing.userId !== invite.userId)) throw new HttpError(409, 'device_id_taken');
-    if (existing?.status === 'revoked') throw new HttpError(403, 'device_revoked');
-    if (existing && (existing.keys.boxPublicKey !== body.device.keys.boxPublicKey || existing.keys.signPublicKey !== body.device.keys.signPublicKey)) {
-      // Same id, different keys: a reinstall must register as a new device.
-      throw new HttpError(409, 'device_keys_mismatch');
-    }
-    if (invite.kind === 'account' && (await d.store.c.users.countDocuments({ nameKey: nameKey(invite.name!) }, { limit: 1 }))) {
-      throw new HttpError(409, 'account_name_taken');
-    }
-    if (!(await spendInvite(d.store, invite))) throw new HttpError(401, 'invalid_invite');
-
-    let user: UserDoc | null;
-    if (invite.kind === 'account') {
-      user = { _id: randomUUID(), name: invite.name!, nameKey: nameKey(invite.name!), seq: 0, keyEpoch: 1, purgeFloor: 0, createdAt: now };
+    let user: UserDoc;
+    if (body.create) {
+      user = { _id: randomUUID(), name: body.name, nameKey: nameKey(body.name), seq: 0, keyEpoch: 1, purgeFloor: 0, createdAt: now };
       await d.store.c.users.insertOne(user).catch((error: unknown) => {
         throw isDuplicate(error) ? new HttpError(409, 'account_name_taken') : error;
       });
     } else {
-      user = await d.store.c.users.findOne({ _id: invite.userId! });
-      if (!isCurrentAccount(user)) throw new HttpError(401, 'invalid_invite');
+      user = found!;
     }
-    const device = await registerDevice(d.store, user._id, body.device, existing, now);
-    const session = await createSession(d.store, user._id, device._id, d.now());
-    res.json(await authResponse(d, user, device, session.sessionId, session.refreshToken));
+    const device = await registerDevice(d.store, user._id, body.device, existing, body.create, now);
+    res.json(await signedIn(d, user, device));
+  });
+
+  /** A join code from a connected device: adds this device to that account. Refusals come before the code is spent. */
+  r.post('/join', async (req, res) => {
+    const body = parse(JoinSignInRequest, req.body);
+    const joinCode = await findJoinCode(d.store, body.code, d.now());
+    if (!joinCode) throw new HttpError(401, 'invalid_join_code');
+    const existing = await knownDevice(d.store, body.device, joinCode.userId);
+    const user = await d.store.c.users.findOne({ _id: joinCode.userId });
+    if (!isCurrentAccount(user)) throw new HttpError(401, 'invalid_join_code');
+    if (!(await spendJoinCode(d.store, joinCode))) throw new HttpError(401, 'invalid_join_code');
+    const device = await registerDevice(d.store, user._id, body.device, existing, false, new Date(d.now()));
+    res.json(await signedIn(d, user, device));
   });
 
   r.post('/refresh', async (req, res) => {

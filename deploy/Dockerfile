@@ -12,7 +12,7 @@ RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 MONGOMS_DISABLE_POSTINSTALL=1 \
 # One bundled file on a plain Node image, run as the unprivileged `node` user.
 FROM node:24-alpine
 WORKDIR /app
-COPY --from=build /src/apps/server/dist/server.mjs /src/apps/server/dist/invite.mjs /src/apps/server/dist/migrate-storage.mjs ./
+COPY --from=build /src/apps/server/dist/server.mjs /src/apps/server/dist/migrate-storage.mjs ./
 RUN mkdir -p /data/blobs && chown node:node /data/blobs
 USER node
 ENV NODE_ENV=production PORT=8787 STORAGE_DIR=/data/blobs

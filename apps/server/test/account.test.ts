@@ -15,7 +15,7 @@ import { ACCOUNT_DATA_AT_RISK } from '@clipply/shared-schemas';
 import { AccountController, ClipLibrary, type AccountDeps, type StoredSession } from '@clipply/sync-engine';
 
 import { signParams } from '../src/modules/storage/cloudinary';
-import { inviteFor, startHarness, type Harness } from './helpers';
+import { credentialsFor, startHarness, type Harness } from './helpers';
 
 let h: Harness;
 let server: Server;
@@ -56,8 +56,8 @@ async function app(sub: string, name: string, extra: Partial<AccountDeps> = {}) 
     log: createLogger('acct', { sink: () => {} }),
     ...extra,
   });
-  // As a person would: with a code for this account (an owner's invite first, then join codes).
-  const signIn = async () => account.signIn(await inviteFor(h, accountName));
+  // As a person would: account name and server password (creating the account first, then joining it).
+  const signIn = async () => account.signIn(await credentialsFor(h, accountName));
   return { account, library, db, signIn, ring: () => ring, session: () => session, useAccount: (s: string) => void (accountName = s) };
 }
 
@@ -435,7 +435,7 @@ describe('AccountController (shared by desktop and Android)', () => {
     const offline = new AccountController(bareDeps(db, {} as ClipLibrary));
     await offline.init();
     expect(offline.getStatus()).toMatchObject({ configured: false, signedIn: false });
-    await expect(offline.signIn('ABCDE-FGHJK-MNPQR-STVWX')).rejects.toThrow(/server address/);
+    await expect(offline.signIn({ code: 'ABCDE-FGHJK-MNPQR-STVWX' })).rejects.toThrow(/server address/);
   });
 
   it('lets a signed-out device choose its server, and clears what it held for the previous one', async () => {

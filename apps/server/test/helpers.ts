@@ -11,10 +11,12 @@ import type { AuthResponse, EncryptedItem } from '@clipply/shared-schemas';
 import { createApp } from '../src/app';
 import type { Config } from '../src/config';
 import { createStore, ensureIndexes, type Store } from '../src/db';
-import { ACCOUNT_INVITE_TTL_MS, createInvite, nameKey } from '../src/modules/auth/invites';
+import { nameKey } from '../src/modules/auth/joinCodes';
+
+export const SIGNUP_PASSWORD = 'server-password-for-tests';
 
 export const config: Config = {
-  MONGODB_URI: 'mongodb://unused', MONGODB_DB: 'clipply_test', JWT_SECRET: 'x'.repeat(40), STORAGE: 'cloudinary', STORAGE_DIR: '/unused',
+  MONGODB_URI: 'mongodb://unused', MONGODB_DB: 'clipply_test', JWT_SECRET: 'x'.repeat(40), SIGNUP_PASSWORD, STORAGE: 'cloudinary', STORAGE_DIR: '/unused',
   CLOUDINARY_CLOUD_NAME: 'demo', CLOUDINARY_API_KEY: '1234', CLOUDINARY_API_SECRET: 'cloud-secret', CRON_SECRET: 'c'.repeat(20),
   CORS_ORIGINS: ['https://localhost'],
 };
@@ -56,17 +58,16 @@ export interface TestDevice {
   auth: AuthResponse;
 }
 
-/** A one-time code into account `name`, as the owner's CLI makes it: creates the account on first use, then adds devices. */
-export async function inviteFor(h: Harness, name: string): Promise<string> {
-  const user = await h.store.c.users.findOne({ nameKey: nameKey(name) });
-  const invite = user ? { kind: 'device' as const, userId: user._id } : { kind: 'account' as const, name };
-  return (await createInvite(h.store, invite, ACCOUNT_INVITE_TTL_MS, h.clock.now)).code;
+/** What a person types to sign in to account `name`: the first device creates it, later ones join it. */
+export async function credentialsFor(h: Harness, name: string): Promise<{ name: string; password: string; create: boolean }> {
+  const exists = await h.store.c.users.countDocuments({ nameKey: nameKey(name) }, { limit: 1 });
+  return { name, password: SIGNUP_PASSWORD, create: exists === 0 };
 }
 
 export async function signIn(h: Harness, sub: string, deviceId: string = randomUUID()): Promise<TestDevice> {
   const keys = generateDeviceKeys();
-  const res = await request(h.app).post('/v1/auth/invite').send({
-    code: await inviteFor(h, sub),
+  const res = await request(h.app).post('/v1/auth/password').send({
+    ...(await credentialsFor(h, sub)),
     device: { id: deviceId, name: `dev-${deviceId.slice(0, 4)}`, platform: 'ubuntu', appVersion: '0.1.0', keys: { boxPublicKey: toB64(keys.box.publicKey), signPublicKey: toB64(keys.sign.publicKey) } },
   });
   if (res.status !== 200) throw new Error(`sign-in failed ${res.status} ${JSON.stringify(res.body)}`);

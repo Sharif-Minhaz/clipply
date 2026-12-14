@@ -5,13 +5,13 @@ import {
 } from 'lucide-react';
 
 import { useClipply } from './client';
-import { IconButton } from './components';
+import { IconButton, Spinner } from './components';
 import { ImageExport } from './imageExport';
 import {
   clampRect, constrain, crop, decode, dragHandle, dragResize, drawShape, encode, flatten, flip, handles, hitTest, keepRatio, MAX_SIDE, moveShape, nextStep, paintDoc,
   pixelHex, rectOf, resize, rotate, shapeBounds, strokeUnit, TEXT_FONT, textFont, textSize, type Point, type Rect, type Shape, type ShapeTool,
 } from './imageTools';
-import { useTouchGestures, zoomScroller } from './hooks';
+import { busyClick, useTouchGestures, zoomScroller } from './hooks';
 import { MenuSheet } from './menuSheet';
 import { ScanLanguagePicker, scanLanguages, useScanLanguage } from './ocrLanguages';
 
@@ -138,8 +138,8 @@ export function fitToolbar(width: number, slot: number, flow: number, pinned: nu
   return { visible: total <= capacity ? flow : Math.max(0, capacity - pinned - 1), size: false };
 }
 
-const pill = 'flex items-center gap-1.5 rounded-full px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50';
-const primaryPill = 'flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-50';
+const pill = 'flex items-center gap-1.5 rounded-full px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50 aria-disabled:opacity-50';
+const primaryPill = 'flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-50 aria-disabled:opacity-50';
 // Style buttons keep the focus where it is, so a color picked while typing applies to that text.
 const keepFocus = (e: MouseEvent): void => e.preventDefault();
 
@@ -695,7 +695,13 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col text-sm text-muted">
+    <div className="relative flex min-h-0 flex-1 flex-col text-sm text-muted">
+      {/* Covers the editor until the image is on the clipboard; only then does it close. */}
+      {busy === 'copy' && (
+        <div role="status" className="absolute inset-0 z-30 flex items-center justify-center gap-2.5 bg-surface/75 text-base font-semibold text-ink backdrop-blur-sm">
+          <Spinner className="size-5 border-accent" /> Copying image…
+        </div>
+      )}
       <div ref={toolbarRef} role="toolbar" aria-label="Image tools" className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1.5">
         {[...shown, ...pinned].map((b) => <ToolButton key={b.label} {...b} />)}
         {hidden.length > 0 && <ToolButton label="More tools" icon={Ellipsis} active={hidden.some((b) => b.active)} onClick={() => setMore(true)} />}
@@ -748,7 +754,7 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
           )
         ) : (
           <>
-            {tool === 'read' && <ScanLanguagePicker value={language} disabled={busy === 'read'} onChange={setLanguage} />}
+            {tool === 'read' && <ScanLanguagePicker value={language} busy={busy === 'read'} onChange={setLanguage} />}
             {tool === 'pick' && <span aria-hidden className="size-6 rounded-full ring-1 ring-line" style={{ background: color }} />}
             {showColors && tool !== 'pick' && (
               <div role="group" aria-label="Color" className="flex flex-wrap items-center gap-1">
@@ -891,10 +897,10 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
         </button>
         {committed && <ImageExport source={async () => committed} />}
         <span className="ml-auto flex items-center gap-2">
-          <button type="button" onClick={() => void copyAndClose()} disabled={!committed || !!busy} aria-label="Copy & close" className={`${pill} max-sm:px-2.5`}>
+          <button type="button" {...busyClick(!!busy, () => void copyAndClose())} disabled={!committed} aria-label="Copy & close" className={`${pill} max-sm:px-2.5`}>
             <ClipboardCopy aria-hidden className="size-4" /> {busy === 'copy' ? 'Copying…' : <><span className="sm:hidden">Copy</span><span className="max-sm:hidden">Copy & close</span></>}
           </button>
-          <button type="button" onClick={save} disabled={!committed || !!busy} aria-label="Save to Clipply" className={`${primaryPill} max-sm:px-3`}>
+          <button type="button" {...busyClick(!!busy, save)} disabled={!committed} aria-label="Save to Clipply" className={`${primaryPill} max-sm:px-3`}>
             <Save aria-hidden className="size-4" /> <span className="sm:hidden">Save</span><span className="max-sm:hidden">Save to Clipply</span>
           </button>
         </span>

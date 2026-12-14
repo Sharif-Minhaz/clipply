@@ -3,7 +3,7 @@ import type { Device, EncryptedItem, KeyEnvelope, PushResult, RecoveryEnvelope }
 
 export interface UserDoc {
   _id: string;
-  /** Chosen by the server's owner in the invite; shown on every device. */
+  /** Chosen when the account is created; shown on every device. */
   name: string;
   /** `name` lowercased: account names are unique regardless of case. */
   nameKey: string;
@@ -82,15 +82,11 @@ export interface ObjectDoc {
   updatedAt: Date;
 }
 
-/** A one-time code: `account` (from the owner's CLI) creates an account, `device` adds one to `userId`. */
-export interface InviteDoc {
+/** A connected device's one-time code that adds a device to `userId`. */
+export interface JoinCodeDoc {
   /** sha256 of the normalized code; the code itself is never stored. */
   _id: string;
-  kind: 'account' | 'device';
-  name?: string;
-  /** `name` lowercased, for account invites: one pending invite per account name. */
-  nameKey?: string;
-  userId?: string;
+  userId: string;
   expiresAt: Date;
   createdAt: Date;
 }
@@ -109,7 +105,7 @@ export interface Collections {
   syncEvents: Collection<SyncEventDoc>;
   objects: Collection<ObjectDoc>;
   rateLimits: Collection<RateDoc>;
-  invites: Collection<InviteDoc>;
+  joinCodes: Collection<JoinCodeDoc>;
   envelopes: Collection<EnvelopeDoc>;
   envelopeHistory: Collection<EnvelopeHistoryDoc>;
 }
@@ -130,7 +126,7 @@ export function createStore(client: MongoClient, db: Db): Store {
     syncEvents: db.collection('sync_events'),
     objects: db.collection('encrypted_objects'),
     rateLimits: db.collection('rate_limits'),
-    invites: db.collection('invites'),
+    joinCodes: db.collection('join_codes'),
     envelopes: db.collection('device_key_envelopes'),
     envelopeHistory: db.collection('device_key_envelope_history'),
   };
@@ -154,11 +150,11 @@ export function createStore(client: MongoClient, db: Db): Store {
 /** Idempotent; called once per cold start. */
 export async function ensureIndexes(c: Collections): Promise<void> {
   await Promise.all([
-    // Partial: accounts from before invites (Google sign-in) have no nameKey.
+    // Partial: accounts from Google sign-in, before names, have no nameKey.
     c.users.createIndex({ nameKey: 1 }, { unique: true, partialFilterExpression: { nameKey: { $exists: true } } }),
     // Google sign-in is gone; its unique index would refuse a second account without googleSub.
     c.users.dropIndex('googleSub_1').catch(() => undefined),
-    c.invites.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.joinCodes.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.devices.createIndex({ userId: 1 }),
     // Only docs with a Date `revokedAt` expire, so live devices are never touched.
     c.devices.createIndex({ revokedAt: 1 }, { expireAfterSeconds: REVOKED_DEVICE_TTL_SECONDS }),

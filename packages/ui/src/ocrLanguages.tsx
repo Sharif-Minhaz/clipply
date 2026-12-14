@@ -34,13 +34,13 @@ export const scanLanguages = (choice: ScanLanguage): OcrLanguage[] | undefined =
 export const useScanLanguage = (): [ScanLanguage, (v: ScanLanguage) => void] =>
   useStoredChoice('clipply.scanLanguage', SCAN_LANGUAGES.map((l) => l.value), 'default');
 
-export function ScanLanguagePicker({ value, onChange, disabled }: { value: ScanLanguage; onChange: (v: ScanLanguage) => void; disabled?: boolean }) {
+export function ScanLanguagePicker({ value, onChange, busy }: { value: ScanLanguage; onChange: (v: ScanLanguage) => void; busy?: boolean }) {
   return (
     <ActionSelect
       icon={Languages}
       label="Language to read"
       value={value}
-      disabled={disabled ?? false}
+      busy={busy ?? false}
       groups={[{ options: SCAN_LANGUAGES }]}
       onPick={(v) => onChange(SCAN_LANGUAGES.find((l) => l.value === v)?.value ?? 'default')}
     />

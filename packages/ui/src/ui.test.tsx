@@ -411,7 +411,8 @@ describe('shared UI', () => {
 describe('keyboard, transforms and image text', () => {
   it('moves through clips with the arrow keys; Enter copies and picks, a mouse copy does not pick', async () => {
     const user = userEvent.setup();
-    const copy = vi.fn(async () => {});
+    // Slow enough that the clip stays busy while focus would be fixed up, had busy disabled the focused button.
+    const copy = vi.fn(() => new Promise<void>((r) => setTimeout(r, 50)));
     const onPick = vi.fn();
     render(<ClipplyProvider client={lib.client(copy)}><SearchBar value="" onChange={() => {}} /><ClipList filter={{}} onPick={onPick} /></ClipplyProvider>);
     await screen.findAllByRole('article');
@@ -423,6 +424,7 @@ describe('keyboard, transforms and image text', () => {
     await user.keyboard('{Enter}');
     await waitFor(() => expect(onPick).toHaveBeenCalledTimes(1));
     expect(copy).toHaveBeenCalledWith('a');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Copy text item' }));
     await user.keyboard('{ArrowUp}{ArrowUp}');
     expect(document.activeElement).toBe(screen.getByLabelText('Search clipboard history'));
     await user.click(screen.getByRole('button', { name: 'Copy link item' }));

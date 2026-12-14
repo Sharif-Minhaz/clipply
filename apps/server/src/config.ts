@@ -8,6 +8,8 @@ export const Config = z.object({
   MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//),
   MONGODB_DB: z.string().min(1).default('clipply'),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
+  /** Creates accounts and adds devices to them (which then wait for approval); never unlocks clips. */
+  SIGNUP_PASSWORD: z.string().min(12, 'SIGNUP_PASSWORD must be at least 12 characters'),
   /** Where encrypted blobs live: Cloudinary (serverless deployments) or this server's disk (self-hosted). */
   STORAGE: z.enum(['cloudinary', 'disk']).default('cloudinary'),
   /** Blob directory when STORAGE=disk; must survive restarts (a Docker volume). */

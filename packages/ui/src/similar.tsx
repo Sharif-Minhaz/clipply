@@ -4,7 +4,7 @@ import type { ClipView } from '@clipply/sync-engine';
 
 import { useClipply, type ClipplyClient } from './client';
 import { isFavorite, KIND_LABEL } from './components';
-import { useThumbUrl } from './hooks';
+import { busyClick, useThumbUrl } from './hooks';
 import { buttonClass } from './settings';
 import { groupSimilarImages, markImage, type ImageMark } from './similarImages';
 import { formatBytes, formatRelative } from './time';
@@ -71,7 +71,7 @@ export function SimilarPanel({ mark = markImage }: { mark?: typeof markImage }) 
           <span className="block text-ink">Similar clips</span>
           <span className="mt-0.5 block text-xs text-muted">Compares texts and images on this device. You choose what to delete.</span>
         </span>
-        <button type="button" onClick={find} disabled={progress !== null} className={buttonClass.plain}>Find similar clips</button>
+        <button type="button" {...busyClick(progress !== null, find)} className={buttonClass.plain}>Find similar clips</button>
       </div>
       {progress && <p role="status" className="text-xs text-muted tabular-nums">{progress}</p>}
       {note && <p role="status" className="text-xs text-muted">{note}</p>}

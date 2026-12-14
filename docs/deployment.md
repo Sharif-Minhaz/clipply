@@ -13,9 +13,9 @@ All services below have free tiers that need **no credit card** (Vercel Hobby, M
 Sign up (Free plan) → Settings → API Keys → `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`. No upload preset is needed (uploads are signed by the API).
 
 ## 3. Accounts
-Sign-in uses one-time invite codes, no third-party login. With `apps/server/.env` pointing at the same
-database: `npm run invite -w @clipply/server -- --name "Your name"` prints a code for a new account
-(`--join "<name>"` adds a device to an existing one). See [self-hosting.md](self-hosting.md#accounts-and-devices).
+Set `SIGNUP_PASSWORD` (at least 12 characters, you choose) with the other variables. In the app, the first
+device creates the account with a name and that password; later devices use a join code from a connected
+device. See [self-hosting.md](self-hosting.md#accounts-and-devices).
 
 ## 4. Vercel
 

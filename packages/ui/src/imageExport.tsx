@@ -55,14 +55,14 @@ export function ImageExport({ source }: { source: () => Promise<HTMLCanvasElemen
         icon={Download}
         label="Export image"
         placeholder={busy ? 'Working…' : 'Export…'}
-        disabled={busy}
+        busy={busy}
         groups={[
           { label: 'Copy as', options: formats(client.copyImageTypes).map((f) => ({ value: `copy:${f.mime}`, label: `Copy as ${f.label}` })) },
           { label: 'Save as', options: IMAGE_FORMATS.map((f) => ({ value: `save:${f.mime}`, label: `Save as ${f.label}…` })) },
         ]}
         onPick={(v) => void run(v)}
       />
-      <ActionSelect icon={SlidersHorizontal} label="Export quality" value={sizeChoice} disabled={busy} groups={[{ options: SIZES }]} onPick={setSizeChoice} />
+      <ActionSelect icon={SlidersHorizontal} label="Export quality" value={sizeChoice} busy={busy} groups={[{ options: SIZES }]} onPick={setSizeChoice} />
       {note && <span role={note.error ? 'alert' : 'status'} className={`min-w-0 break-words ${note.error ? 'text-danger' : 'font-semibold text-accent'}`}>{note.text}</span>}
     </>
   );

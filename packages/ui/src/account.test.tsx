@@ -64,13 +64,14 @@ describe('DevicesPanel', () => {
     const user = userEvent.setup();
     const client = fake({});
     const ok = client.signIn as ReturnType<typeof vi.fn>;
-    ok.mockRejectedValueOnce(new Error('POST /v1/auth/invite → 409: device_id_taken'));
+    ok.mockRejectedValueOnce(new Error('POST /v1/auth/password → 409: device_id_taken'));
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<DevicesPanel account={client} />);
-    await user.type(await screen.findByLabelText('Invite or join code'), 'abcde-fghjk-mnpqr-stvwx');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.type(await screen.findByLabelText('Account name'), 'Sharif');
+    await user.type(screen.getByLabelText('Server password'), 'server-password');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => expect(ok).toHaveBeenCalledTimes(2));
-    expect(ok).toHaveBeenCalledWith('abcde-fghjk-mnpqr-stvwx');
+    expect(ok).toHaveBeenCalledWith({ name: 'Sharif', password: 'server-password', create: true });
     expect(confirm).toHaveBeenCalledOnce();
     expect(client.signOut).toHaveBeenCalledOnce();
     confirm.mockRestore();
@@ -80,8 +81,9 @@ describe('DevicesPanel', () => {
     const user = userEvent.setup();
     const client = fake({});
     render(<DevicesPanel account={client} />);
-    await user.type(await screen.findByLabelText('Invite or join code'), 'abcde-fghjk-mnpqr-stvwx');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.type(await screen.findByLabelText('Account name'), 'Sharif');
+    await user.type(screen.getByLabelText('Server password'), 'server-password');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
     const dialog = await screen.findByRole('dialog', { name: 'Your recovery key' });
     expect(within(dialog).getByText(KEY)).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: /copy/i })).toBeNull();
@@ -127,6 +129,26 @@ describe('DevicesPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(account.setServerUrl).toHaveBeenCalledWith('https://clipply.example.com'));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('sign in on a later device', () => {
+  it('joins with a code, or with the account name and server password when no other device is at hand', async () => {
+    const user = userEvent.setup();
+    const client = fake({});
+    render(<DevicesPanel account={client} />);
+    await user.click(await screen.findByLabelText('Add this device to my account'));
+    await user.type(screen.getByLabelText('Join code'), 'abcde fghjk mnpqr stvwx');
+    await user.click(screen.getByRole('button', { name: 'Add this device' }));
+    await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ code: 'abcde fghjk mnpqr stvwx' }));
+
+    client.set({ signedIn: false });
+    await user.click(await screen.findByLabelText('Add this device to my account'));
+    await user.click(screen.getByRole('button', { name: /Use the account name and server password/ }));
+    await user.type(screen.getByLabelText('Account name'), 'Sharif');
+    await user.type(screen.getByLabelText('Server password'), 'server-password');
+    await user.click(screen.getByRole('button', { name: 'Add this device' }));
+    await waitFor(() => expect(client.signIn).toHaveBeenLastCalledWith({ name: 'Sharif', password: 'server-password', create: false }));
   });
 });
 

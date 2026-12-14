@@ -14,7 +14,7 @@ import {
 
 import { runGc } from '../src/modules/maintenance/gc';
 import { signParams } from '../src/modules/storage/cloudinary';
-import { inviteFor, startHarness, type Harness } from './helpers';
+import { credentialsFor, startHarness, type Harness } from './helpers';
 
 let h: Harness;
 let server: Server;
@@ -74,8 +74,8 @@ async function device(sub: string): Promise<Sim> {
     return fetch(input, init);
   };
   sim.api = createApiClient({ baseUrl, getAccessToken: async () => token, fetch: netFetch });
-  token = (await sim.api.signInWithInvite({
-    code: await inviteFor(h, sub),
+  token = (await sim.api.signInWithPassword({
+    ...(await credentialsFor(h, sub)),
     device: { id: me.deviceId, name: `sim-${sub}`, platform: 'ubuntu', appVersion: '0.1.0', keys: pub },
   })).accessToken;
   sim.db = openTestDb();

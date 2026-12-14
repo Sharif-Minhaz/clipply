@@ -3,7 +3,9 @@ import { createKeyring, rosterEntry, toB64, type Keyring } from '@clipply/crypto
 import { kvRepo, outboxRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
 import type { ZodType } from 'zod';
-import { ACCOUNT_DATA_AT_RISK, InviteCode, ServerUrl, type DeviceOs, type DevicePlatform, type JoinCodeResponse } from '@clipply/shared-schemas';
+import {
+  ACCOUNT_DATA_AT_RISK, AccountName, JoinCode, ServerPassword, ServerUrl, type DeviceOs, type DevicePlatform, type JoinCodeResponse, type SignInInput,
+} from '@clipply/shared-schemas';
 
 import type { ClipLibrary } from './library';
 import { SYNC_CURSOR, SyncEngine, type BlobDownloader, type BlobUploader } from './sync';
@@ -189,21 +191,21 @@ export class AccountController {
   }
 
   /**
-   * Signs in with a one-time code: an invite from the server's owner, or a join code from a connected
-   * device. Returns the recovery key when this sign-in created the account vault (show it exactly once).
+   * Signs in with the server password and an account name (creating the account with this as its first
+   * device, or adding this device to it), or with a join code from a connected device. Returns the
+   * recovery key when this sign-in created the account vault (show it exactly once).
    */
-  async signIn(input: string): Promise<{ recoveryKey?: string }> {
+  async signIn(how: SignInInput): Promise<{ recoveryKey?: string }> {
     if (!this.serverUrl) throw new Error('Enter your server address first');
-    const code = parseTyped(InviteCode, input, 'That code is not valid');
+    const credentials: { code: string } | { name: string; password: string; create: boolean } = 'code' in how
+      ? { code: parseTyped(JoinCode, how.code, 'That code is not valid') }
+      : { name: parseTyped(AccountName, how.name, 'Enter the account name'), password: parseTyped(ServerPassword, how.password, 'Enter the server password'), create: how.create };
     const register = () => {
-      const { device } = this.d;
-      return this.api.signInWithInvite({
-        code,
-        device: {
-          id: this.identity.deviceId, name: device.name, platform: device.platform, ...(device.os ? { os: device.os } : {}),
-          appVersion: device.appVersion, keys: this.publicKeys(),
-        },
-      });
+      const { device: d } = this.d;
+      const device = {
+        id: this.identity.deviceId, name: d.name, platform: d.platform, ...(d.os ? { os: d.os } : {}), appVersion: d.appVersion, keys: this.publicKeys(),
+      };
+      return 'code' in credentials ? this.api.signInWithJoinCode({ ...credentials, device }) : this.api.signInWithPassword({ ...credentials, device });
     };
     let auth: Awaited<ReturnType<typeof register>>;
     try {
@@ -212,7 +214,7 @@ export class AccountController {
       const removed = error instanceof ApiError && error.status === 403 && error.message.endsWith('device_revoked');
       if (!removed || !this.d.newIdentity) throw error;
       // This device was removed from the account: come back as a new device (needs approval). The server
-      // refused before spending the code, so it still works.
+      // refused before spending a join code, so it still works.
       this.identity = await this.d.newIdentity();
       this.shownApprover = null;
       this.d.library.setDeviceId(this.identity.deviceId);

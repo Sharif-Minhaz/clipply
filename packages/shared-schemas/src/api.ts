@@ -39,30 +39,44 @@ export const ACCOUNT_DATA_AT_RISK = 'account_data_at_risk';
 // ── auth ────────────────────────────────────────────────────────────────────────────────────
 
 /** Crockford base32 without I, L, O and U: nothing to confuse when reading a code off another screen. */
-export const INVITE_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const INVITE_CODE_LENGTH = 20;
+export const JOIN_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const JOIN_CODE_LENGTH = 20;
 
 /**
- * A one-time code that lets a device into an account: an invite from the server's owner (creates the
- * account) or a join code from a connected device (adds a device). Typed as people like: case, spaces
- * and dashes do not matter, and O, I and L read as 0, 1 and 1 (Crockford). 100 random bits; the server keeps only a hash.
+ * A connected device's one-time code that adds another device to its account. Typed as people like:
+ * case, spaces and dashes do not matter, and O, I and L read as 0, 1 and 1 (Crockford). 100 random
+ * bits; the server keeps only a hash.
  */
-export const InviteCode = z.string().max(64)
+export const JoinCode = z.string().max(64)
   .transform((s) => s.toUpperCase().replace(/[\s-]/g, '').replace(/[IL]/g, '1').replace(/O/g, '0'))
-  .pipe(z.string().regex(new RegExp(`^[${INVITE_CODE_ALPHABET}]{${INVITE_CODE_LENGTH}}$`), 'That code is not complete. Check it and try again.'));
+  .pipe(z.string().regex(new RegExp(`^[${JOIN_CODE_ALPHABET}]{${JOIN_CODE_LENGTH}}$`), 'That code is not complete. Check it and try again.'));
 
 /** Groups of five for reading and typing: ABCDE-FGHJK-MNPQR-STVWX. */
-export const formatInviteCode = (code: string): string => code.match(/.{1,5}/g)?.join('-') ?? code;
+export const formatJoinCode = (code: string): string => code.match(/.{1,5}/g)?.join('-') ?? code;
 
-/** What the server's owner calls the account (a name or an email); shown on every device. */
-export const AccountName = z.string().trim().min(1).max(64);
+/** The account's name, chosen when it is created (a name or an email); shown on every device. */
+export const AccountName = z.string().trim().min(1, 'Enter the account name').max(64);
 
-/** An invite or join code identifies the account; it never grants vault access (docs/encryption.md §5). */
-export const InviteSignInRequest = z.object({
-  code: InviteCode,
-  device: RegisterDeviceRequest,
-});
-export type InviteSignInRequest = z.infer<typeof InviteSignInRequest>;
+/** The server's sign-up password (SIGNUP_PASSWORD in the server's environment). */
+export const ServerPassword = z.string().min(1, 'Enter the server password').max(256);
+
+/**
+ * Sign-in identifies the account only; it never grants vault access (docs/encryption.md §5).
+ * Password: `create` makes the account with this as its first device; otherwise this device joins the
+ * named account and waits for approval. Join code: this device joins the account that issued the code.
+ */
+export const PasswordSignInRequest = z.object({ name: AccountName, password: ServerPassword, create: z.boolean(), device: RegisterDeviceRequest });
+export type PasswordSignInRequest = z.infer<typeof PasswordSignInRequest>;
+
+export const JoinSignInRequest = z.object({ code: JoinCode, device: RegisterDeviceRequest });
+export type JoinSignInRequest = z.infer<typeof JoinSignInRequest>;
+
+/** How a person signs in, as the app hands it to AccountController (checked there; lengths bounded for IPC). */
+export const SignInInput = z.union([
+  z.object({ code: z.string().max(64) }),
+  z.object({ name: z.string().max(64), password: z.string().max(256), create: z.boolean() }),
+]);
+export type SignInInput = z.infer<typeof SignInInput>;
 
 export const JoinCodeResponse = z.object({ code: z.string(), expiresAt: Millis });
 export type JoinCodeResponse = z.infer<typeof JoinCodeResponse>;

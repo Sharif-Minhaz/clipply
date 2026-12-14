@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { CloudOff, KeyRound, Laptop, LogOut, Pause, Pencil, Play, QrCode, RefreshCw, ScanLine, ShieldCheck, Smartphone, Trash, type LucideProps } from 'lucide-react';
 import qrcode from 'qrcode-generator';
+import type { SignInInput } from '@clipply/shared-schemas';
 import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
 import { buttonClass, SettingsSection } from './settings';
+import { Spinner } from './components';
 import { formatRelative } from './time';
+import { busyClick } from './hooks';
 import { useAccountStatus } from './accountStatus';
 import { ServerDialog } from './server';
 import { errorText, friendlyError } from './errors';
@@ -13,8 +16,8 @@ import { errorText, friendlyError } from './errors';
 export interface AccountClient {
   status(): Promise<AccountStatus>;
   onStatus(cb: () => void): () => void;
-  /** With a one-time code: the owner's invite (creates the account) or a connected device's join code. */
-  signIn(code: string): Promise<{ recoveryKey?: string }>;
+  /** With the account name and server password (creating the account, or adding this device), or a join code. */
+  signIn(how: SignInInput): Promise<{ recoveryKey?: string }>;
   /** A connected device's one-time code for a new device to sign in with (15 minutes). */
   joinCode(): Promise<{ code: string; expiresAt: number }>;
   signOut(): Promise<void>;
@@ -80,16 +83,15 @@ function Card({ children }: { children: ReactNode }) {
 }
 
 /** A whole-row button inside a grouped list: icon tile, label, optional hint. */
-function ActionRow(props: { icon: ComponentType<LucideProps>; label: string; hint?: string; onClick: () => void; tone?: 'danger'; disabled?: boolean; pressed?: boolean }) {
+function ActionRow(props: { icon: ComponentType<LucideProps>; label: string; hint?: string; onClick: () => void; tone?: 'danger'; busy?: boolean; pressed?: boolean }) {
   const Icon = props.icon;
   const danger = props.tone === 'danger';
   return (
     <button
       type="button"
-      onClick={props.onClick}
-      disabled={props.disabled}
+      {...busyClick(!!props.busy, props.onClick)}
       {...(props.pressed !== undefined ? { 'aria-pressed': props.pressed } : {})}
-      className="flex w-full items-center gap-3.5 text-left transition-colors hover:bg-surface/70 disabled:opacity-50"
+      className="flex w-full items-center gap-3.5 text-left transition-colors hover:bg-surface/70 aria-disabled:opacity-50"
     >
       <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${danger ? 'bg-danger/10 text-danger' : 'bg-surface text-accent'}`}>
         <Icon className="size-5" />
@@ -102,12 +104,12 @@ function ActionRow(props: { icon: ComponentType<LucideProps>; label: string; hin
   );
 }
 
-function Button(props: { onClick: () => void; children: ReactNode; tone?: 'primary' | 'danger' | 'plain'; disabled?: boolean }) {
+function Button(props: { onClick: () => void; children: ReactNode; tone?: 'primary' | 'danger' | 'plain'; disabled?: boolean; busy?: boolean }) {
   const tone = props.tone ?? 'plain';
   return (
     <button
       type="button"
-      onClick={props.onClick}
+      {...busyClick(!!props.busy, props.onClick)}
       disabled={props.disabled}
       className={buttonClass[tone]}
     >
@@ -200,7 +202,7 @@ function Enrollment({ account }: { account: AccountClient }) {
       {mode === 'device' ? (
         pending?.paired ? (
           <p role="status" className="flex items-center gap-2 text-sm text-muted">
-            <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-accent border-t-transparent" /> Connecting to {pending.approverName}…
+            <Spinner /> Connecting to {pending.approverName}…
           </p>
         ) : pending ? (
           <div className="space-y-3">
@@ -213,7 +215,7 @@ function Enrollment({ account }: { account: AccountClient }) {
             </p>
             <Code code={pending.code} />
             <p className="text-xs text-muted">If the codes differ, do not continue — someone may be intercepting the connection.</p>
-            <Button tone="primary" disabled={busy} onClick={() => void run(() => account.acceptEnrollment())}>
+            <Button tone="primary" busy={busy} onClick={() => void run(() => account.acceptEnrollment())}>
               <ShieldCheck aria-hidden className="size-4" /> Codes match
             </Button>
           </div>
@@ -222,7 +224,7 @@ function Enrollment({ account }: { account: AccountClient }) {
             <p className="text-sm text-muted">On a connected phone, open Clipply → Devices → <span className="font-semibold">Scan QR code</span> and scan this:</p>
             <PairingQr account={account} />
             {account.scanPairing && (
-              <Button disabled={busy} onClick={() => void run(async () => void (await account.scanPairing!()))}>
+              <Button busy={busy} onClick={() => void run(async () => void (await account.scanPairing!()))}>
                 <ScanLine aria-hidden className="size-4" /> Scan the other device's code instead
               </Button>
             )}
@@ -238,7 +240,7 @@ function Enrollment({ account }: { account: AccountClient }) {
             placeholder="XXXXX-XXXXX-…"
             className="w-full rounded-md border border-line bg-surface px-2 py-1.5 font-mono text-sm uppercase"
           />
-          <Button tone="primary" disabled={busy || key.trim().length < 50} onClick={() => void run(() => account.recover(key))}>Recover</Button>
+          <Button tone="primary" busy={busy} disabled={key.trim().length < 50} onClick={() => void run(() => account.recover(key))}>Recover</Button>
         </div>
       )}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
@@ -373,11 +375,10 @@ export function SyncButton({ account }: { account: AccountClient }) {
   return (
     <button
       type="button"
-      onClick={() => void account.syncNow()}
-      disabled={syncing}
+      {...busyClick(syncing, () => void account.syncNow())}
       title={syncLabel(status)}
       aria-label={syncing ? 'Syncing' : `Sync now. ${syncLabel(status)}`}
-      className="flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-ink shadow-card ring-1 ring-line/60 hover:text-accent disabled:opacity-80 in-data-hero:size-10 in-data-hero:rounded-full in-data-hero:bg-white/12 in-data-hero:text-white in-data-hero:shadow-none in-data-hero:ring-white/20 in-data-hero:backdrop-blur in-data-hero:hover:bg-white/20"
+      className="flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-ink shadow-card ring-1 ring-line/60 hover:text-accent aria-disabled:opacity-80 in-data-hero:size-10 in-data-hero:rounded-full in-data-hero:bg-white/12 in-data-hero:text-white in-data-hero:shadow-none in-data-hero:ring-white/20 in-data-hero:backdrop-blur in-data-hero:hover:bg-white/20"
     >
       <RefreshCw aria-hidden className={`size-4.5 ${syncing ? 'animate-spin' : ''} ${status.sync.state === 'error' || status.sync.state === 'offline' ? 'text-danger in-data-hero:text-red-200' : ''}`} />
     </button>
@@ -571,6 +572,67 @@ function AccountHeader({ status, account, onError }: { status: AccountStatus; ac
   );
 }
 
+const fieldClass = 'w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm';
+
+/**
+ * First device: account name + server password create the account. Any later device: a join code from a
+ * connected device, or (none at hand) the account name + server password; it then waits for approval.
+ */
+function SignInForm({ busy, onSignIn }: { busy: boolean; onSignIn: (how: SignInInput) => void }) {
+  const [mode, setMode] = useState<'create' | 'join'>('create');
+  const [withPassword, setWithPassword] = useState(false);
+  const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const usesPassword = mode === 'create' || withPassword;
+  const ready = usesPassword ? !!name.trim() && !!password : !!code.trim();
+  const submit = (): void => {
+    if (ready && !busy) onSignIn(usesPassword ? { name, password, create: mode === 'create' } : { code });
+  };
+  const onEnter = (e: { key: string }): void => {
+    if (e.key === 'Enter') submit();
+  };
+  const link = 'underline hover:text-ink';
+  return (
+    <div className="space-y-3">
+      <div role="radiogroup" aria-label="How to sign in" className="flex flex-wrap gap-2">
+        {([['create', 'First device: create my account'], ['join', 'Add this device to my account']] as const).map(([value, label]) => (
+          <label key={value} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm ${mode === value ? 'border-accent text-ink' : 'border-line text-muted'}`}>
+            <input type="radio" name="sign-in-mode" checked={mode === value} onChange={() => setMode(value)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      {usesPassword ? (
+        <>
+          <input aria-label="Account name" placeholder="Your name or email" autoComplete="username" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} className={fieldClass} />
+          <input aria-label="Server password" type="password" placeholder="Server password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={onEnter} className={fieldClass} />
+          <p className="text-xs text-muted">
+            {mode === 'create'
+              ? 'The server password is SIGNUP_PASSWORD, set when your server was deployed. Choose any account name; your other devices use the same one.'
+              : 'This device then waits until a connected device approves it, or you enter your recovery key. '}
+            {mode === 'join' && <button type="button" className={link} onClick={() => setWithPassword(false)}>Use a join code instead</button>}
+          </p>
+        </>
+      ) : (
+        <>
+          <input
+            aria-label="Join code" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} placeholder="ABCDE-FGHJK-MNPQR-STVWX"
+            value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={onEnter} className={`${fieldClass} font-mono uppercase`}
+          />
+          <p className="text-xs text-muted">
+            On a connected device: Devices, Add a device, Show a join code.{' '}
+            <button type="button" className={link} onClick={() => setWithPassword(true)}>No other device at hand? Use the account name and server password</button>
+          </p>
+        </>
+      )}
+      <div className="*:w-full sm:*:w-auto">
+        <Button tone="primary" busy={busy} disabled={!ready} onClick={submit}>{busy ? 'Signing in…' : mode === 'create' ? 'Create account' : 'Add this device'}</Button>
+      </div>
+    </div>
+  );
+}
+
 /** Account + devices screen shared by desktop and Android. */
 export function DevicesPanel({ account }: { account: AccountClient }) {
   const status = useAccountStatus(account);
@@ -579,7 +641,6 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
-  const [code, setCode] = useState('');
 
   const ready = status?.vault === 'ready';
   const loadDevices = useCallback(() => {
@@ -601,12 +662,12 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
     );
   }
 
-  const signIn = (): void => {
+  const signIn = (how: SignInInput): void => {
     setBusy(true);
     setError(null);
     const attempt = async (): Promise<void> => {
       try {
-        const r = await account.signIn(code);
+        const r = await account.signIn(how);
         if (r.recoveryKey) setRecoveryKey({ key: r.recoveryKey, replaced: false });
       } catch (e) {
         // This device still belongs to another account (signed out by an older version, which kept its history).
@@ -632,20 +693,13 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
           <div className="space-y-1.5">
             <h2 className="text-lg font-bold text-ink">Sync your clipboard across devices</h2>
             <p className="text-sm text-muted">
-              Enter the invite code from your server&apos;s owner. For another device of your account, show a join code on a connected device (Devices, Add a device). Your clipboard is end-to-end encrypted: the server only ever sees ciphertext.
+              Your clipboard is end-to-end encrypted: your server only ever sees ciphertext.
             </p>
             {/* Why sync stopped, when it did by itself (the session ran out); history on this device is kept. */}
             {status.sync.error && <p role="status" className="text-sm font-semibold text-danger">{status.sync.error} Your clips on this device are kept.</p>}
           </div>
           {status.sync.error && <p className="text-sm text-danger">{friendlyError(status.sync.error)}</p>}
-          <div className="flex flex-wrap gap-2">
-            <input
-              aria-label="Invite or join code" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} placeholder="ABCDE-FGHJK-MNPQR-STVWX"
-              value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && code.trim() && !busy && signIn()}
-              className="min-w-0 flex-1 basis-56 rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-sm uppercase"
-            />
-            <Button tone="primary" disabled={busy || !code.trim()} onClick={signIn}>{busy ? 'Signing in…' : 'Sign in'}</Button>
-          </div>
+          <SignInForm busy={busy} onSignIn={signIn} />
           <p className="text-xs text-muted">
             Server: {status.serverUrl} · <button type="button" className="underline hover:text-ink" onClick={() => setServerOpen(true)}>Change</button>
           </p>
@@ -673,7 +727,7 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
             icon={KeyRound}
             label="Replace recovery key"
             hint="You will save the new one right away"
-            disabled={busy}
+            busy={busy}
             onClick={() => {
               if (!window.confirm('Replace your recovery key? You will need to save the new one.')) return;
               setBusy(true);

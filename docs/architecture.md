@@ -70,7 +70,7 @@ docs/
 | Mobile DB | @capacitor-community/sqlite | Same as pennywise reference. |
 | Android native | Kotlin plugin, WorkManager, Android Keystore | Capture + background upload work without the WebView (see §6). |
 | Backend | Express 5 on Vercel (serverless), MongoDB Atlas M0, Cloudinary (blobs) | Stateless; no in-memory sessions or workers. |
-| Auth | One-time invite / join code → own short-lived JWT + rotating refresh token | The server owner issues invites (`invite.mjs`); connected devices issue join codes. No third-party identity provider. |
+| Auth | Account name + server password, or a one-time join code → own short-lived JWT + rotating refresh token | `SIGNUP_PASSWORD` creates accounts; connected devices issue join codes; new devices wait for approval. No third-party identity provider. |
 | Crypto | libsodium (`libsodium-wrappers`) XChaCha20-Poly1305, X25519 sealed boxes, Ed25519, BLAKE2b | AES-GCM rejected: libsodium.js has no AES-GCM. Details: [encryption.md](encryption.md). |
 | Validation | Zod 4 at every trust boundary (HTTP, IPC, Capacitor bridge, decrypted payloads) | |
 | Release | GitHub Releases only (AppImage, deb, signed APK) | No Play Store, so no Play policy limits on permissions; updates are checked on app open, never polled. |

@@ -49,7 +49,7 @@ In selection mode, **Copy as text** joins the selected text clips (in the order 
 ## Privacy and what the server sees
 
 - Keys are created on your devices and never reach the server in readable form. The API, MongoDB Atlas, Cloudinary and Vercel only receive ciphertext.
-- A one-time sign-in code identifies the account only; it does not derive or unlock any key. Taking over the server or a sign-in code does not decrypt your history.
+- Signing in (the server password or a join code) identifies the account only; it does not derive or unlock any key. Taking over the server or its password does not decrypt your history.
 - A new device gets your keys only after you pair it with an existing one (QR code, or a 12-digit code between two computers). The server cannot add a device by itself.
 - No analytics, ads, crash reporting or third-party SDKs. Network traffic goes to your Clipply API, Cloudinary (encrypted blobs), GitHub (update check, see [below](#in-app-update-check)) and, if link previews are on, the linked page's preview image.
 
@@ -130,7 +130,7 @@ Screenshots of the production MongoDB Atlas database and Cloudinary account (the
 - **`device_key_envelopes`:** keyrings sealed to one device each, with an Ed25519 signature and `signerDeviceId`; `epoch: 2` shows a rotation after a device removal. Earlier envelopes live in `device_key_envelope_history` (365 days).
   ![MongoDB Atlas device_key_envelopes collection: sealed keyrings with signatures](docs/screenshots/mongodb-key-envelopes.png)
 - **`users`:** account name, `seq` counter, `keyEpoch`, and `vault.recovery` (recovery public keys plus the keyring sealed to them).
-  ![MongoDB Atlas users collection: account name, seq counter, keyEpoch and a sealed recovery envelope (screenshot from before invite sign-in, still showing the old googleSub and email fields)](docs/screenshots/mongodb-users.png)
+  ![MongoDB Atlas users collection: account name, seq counter, keyEpoch and a sealed recovery envelope (older screenshot, still showing the googleSub and email fields from Google sign-in)](docs/screenshots/mongodb-users.png)
 - **`devices`:** name, platform, app version, status (`pending` / `authorized` / `revoked`) and public keys only; revoked records are deleted after 30 days.
   ![MongoDB Atlas devices collection: device name, platform, app version, status and public keys](docs/screenshots/mongodb-devices.png)
 - **`encrypted_objects`:** which Cloudinary blob belongs to which item, padded size and lifecycle state; no content or file names.
@@ -308,7 +308,7 @@ Losing the keystore forces users to uninstall to update and changes the publishe
 - [Encryption](docs/encryption.md): key hierarchy, ciphertext format, enrollment, recovery, rotation, threat model
 - [Synchronization](docs/synchronization.md): ordering, conflicts, loop prevention
 - [Backend](docs/backend.md): API, collections, limits, maintenance
-- [Self-hosting](docs/self-hosting.md): Docker, storage, accounts and invite codes
+- [Self-hosting](docs/self-hosting.md): Docker, storage, accounts and devices
 - [Deployment](docs/deployment.md): MongoDB Atlas, Cloudinary, Vercel
 - [Desktop](docs/desktop.md): GNOME Wayland/X11 clipboard, screenshots, tray, shortcuts
 - [Android](docs/android.md): clipboard limits, capture entry points, battery

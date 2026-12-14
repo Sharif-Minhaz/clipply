@@ -4,6 +4,7 @@ import type { UpdateState } from '@clipply/sync-engine';
 
 import { buttonClass, SwitchRow } from './settings';
 import { formatRelative } from './time';
+import { busyClick } from './hooks';
 
 /** Platform side of updates. Only `install` downloads anything, and only when the user asks. */
 export interface UpdateClient {
@@ -115,7 +116,7 @@ export function UpdatePanel({ client, autoCheck, onAutoCheck }: { client: Update
         </span>
         <span className="flex flex-wrap gap-2">
           {state?.available && (
-            <button type="button" onClick={install.run} disabled={install.busy} className={buttonClass.primary}>
+            <button type="button" {...busyClick(install.busy, install.run)} className={buttonClass.primary}>
               <Download aria-hidden className={`size-4 ${install.busy ? 'animate-pulse' : ''}`} />{' '}
               {install.busy ? install.label : client.install ? `Update to ${state.latest}` : `Download ${state.latest}`}
             </button>
@@ -125,7 +126,7 @@ export function UpdatePanel({ client, autoCheck, onAutoCheck }: { client: Update
               Release page
             </button>
           )}
-          <button type="button" onClick={() => void check()} disabled={checking} className={buttonClass.plain}>
+          <button type="button" {...busyClick(checking, () => void check())} className={buttonClass.plain}>
             <RefreshCw aria-hidden className={`size-4 ${checking ? 'animate-spin' : ''}`} /> {checking ? 'Checking…' : 'Check for updates'}
           </button>
         </span>
@@ -149,8 +150,7 @@ export function UpdateNotice({ client }: { client: UpdateClient }) {
   return (
     <button
       type="button"
-      onClick={install.run}
-      disabled={install.busy}
+      {...busyClick(install.busy, install.run)}
       className="flex w-full items-center gap-3 rounded-xl border border-clip/40 bg-clip/10 px-4 py-3 text-left text-sm text-ink"
     >
       <Download aria-hidden className={`size-5 shrink-0 text-clip ${install.busy ? 'animate-pulse' : ''}`} />

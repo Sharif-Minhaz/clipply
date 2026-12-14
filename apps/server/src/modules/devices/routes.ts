@@ -5,7 +5,7 @@ import { RenameDeviceRequest, type JoinCodeResponse } from '@clipply/shared-sche
 import type { Store } from '../../db';
 import { HttpError, parse } from '../../errors';
 import { requireAuth, requireAuthorizedDevice } from '../../middleware/auth';
-import { createInvite, JOIN_CODE_TTL_MS } from '../auth/invites';
+import { createJoinCode } from '../auth/joinCodes';
 import { toDevice } from '../auth/routes';
 
 const DeviceId = z.uuid();
@@ -16,7 +16,7 @@ export function deviceRoutes(store: Store, now: () => number): Router {
   /** A one-time code for a new device to sign in to this account with; it still needs approval to read anything. */
   r.post('/join-code', requireAuthorizedDevice, async (req, res) => {
     const { userId } = requireAuth(req);
-    const out: JoinCodeResponse = await createInvite(store, { kind: 'device', userId }, JOIN_CODE_TTL_MS, now());
+    const out: JoinCodeResponse = await createJoinCode(store, userId, now());
     res.json(out);
   });
 
