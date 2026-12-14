@@ -140,3 +140,19 @@ The repository is public, so standard GitHub-hosted runners are free with no min
 | `GitHub POST …/dispatches: 403` | The local token lacks **Actions: Read and write** (step 5). |
 | `GitHub POST …/dispatches: 404` / `422` | The workflow file isn't on `master` yet, or the tag doesn't contain it (step 1). |
 | `release vX is already published` | That version is finished. Bump to a new version, or delete the release on GitHub to rebuild it. |
+
+## Release signing key
+
+Create it once; keep both files out of git and backed up offline:
+
+```sh
+keytool -genkeypair -v -keystore apps/mobile/android/clipply-release.jks -alias clipply -keyalg RSA -keysize 4096 -validity 10000
+cat > apps/mobile/android/keystore.properties <<'P'
+storeFile=clipply-release.jks
+storePassword=…
+keyAlias=clipply
+keyPassword=…
+P
+```
+
+Losing the keystore forces users to uninstall to update and changes the published certificate fingerprint.

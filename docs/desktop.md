@@ -68,3 +68,13 @@ Built as an NSIS installer on a Windows runner (docs/release.md); not yet tried 
 ## Packaging
 
 electron-builder (Phase 9) → AppImage and .deb, both auto-updated by electron-updater from GitHub Releases (AppImage replaces itself; .deb installs through a `pkexec` password prompt — verify in Phase 9). better-sqlite3 rebuilt for Electron's ABI.
+
+## Development on Ubuntu 24.04+
+
+On Ubuntu 24.04+ (AppArmor restricts unprivileged user namespaces), `desktop:dev` aborts with "The SUID sandbox helper binary was found, but is not configured correctly". The `.deb` installs an AppArmor profile for `/opt/Clipply/clipply` only; give the development Electron binary the same profile once (repeat if the repo moves):
+
+```sh
+E="$PWD/node_modules/electron/dist/electron"
+printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile clipply-dev "%s" flags=(unconfined) {\n  userns,\n}\n' "$E" | sudo tee /etc/apparmor.d/clipply-dev
+sudo apparmor_parser -r /etc/apparmor.d/clipply-dev
+```
