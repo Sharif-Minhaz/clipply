@@ -9,7 +9,8 @@ import { REVOKED_DEVICE_TTL_SECONDS } from '../src/db';
 import { loadConfig } from '../src/config';
 import { signParams } from '../src/modules/storage/cloudinary';
 import { restorePath } from '../src/vercel';
-import { bearer, encryptedItem, signIn, startHarness, type Harness } from './helpers';
+import { createInvite, pendingAccountInvite } from '../src/modules/auth/invites';
+import { bearer, encryptedItem, inviteFor, signIn, startHarness, type Harness } from './helpers';
 
 let h: Harness;
 beforeAll(async () => {
@@ -24,8 +25,8 @@ describe('auth', () => {
   it('stores the device os, learns it on a later sign-in, and stays readable for apps without it', async () => {
     const keys = generateDeviceKeys();
     const id = randomUUID();
-    const signInAs = (os?: string) => request(h.app).post('/v1/auth/google').send({
-      idToken: 'google:dora:dora@example.com',
+    const signInAs = async (os?: string) => request(h.app).post('/v1/auth/invite').send({
+      code: await inviteFor(h, 'dora'),
       device: { id, name: 'desk', platform: 'ubuntu', ...(os ? { os } : {}), appVersion: '0.1.18', keys: { boxPublicKey: toB64(keys.box.publicKey), signPublicKey: toB64(keys.sign.publicKey) } },
     });
     const before = await signInAs();
@@ -50,13 +51,64 @@ describe('auth', () => {
     expect(devices.body.devices.map((d: { status: string }) => d.status)).toEqual(['authorized', 'pending']);
   });
 
-  it('rejects bad Google tokens, foreign device ids and swapped device keys', async () => {
-    expect((await request(h.app).post('/v1/auth/google').send({ idToken: 'x'.repeat(30), device: {} })).status).toBe(400);
-    const valid = await signIn(h, 'carol');
-    const res = await request(h.app).post('/v1/auth/google').send({ idToken: `forged:${'x'.repeat(30)}`, device: valid.auth.device });
-    expect(res.status).toBe(401);
-    await expect(signIn(h, 'mallory', valid.id)).rejects.toThrow(/409/);
-    await expect(signIn(h, 'carol', valid.id)).rejects.toThrow(/device_keys_mismatch/);
+  it('rejects bad, spent and expired codes, foreign device ids and swapped device keys', async () => {
+    const device = (await signIn(h, 'carol')).auth.device;
+    const fresh = () => ({ ...device, id: randomUUID(), keys: { boxPublicKey: toB64(generateDeviceKeys().box.publicKey), signPublicKey: toB64(generateDeviceKeys().sign.publicKey) } });
+    const use = (code: string, d: object = fresh()) => request(h.app).post('/v1/auth/invite').send({ code, device: d });
+    expect((await use('ABC')).status).toBe(400);
+    expect((await use('ABCDE-FGHJK-MNPQR-STVWX')).body).toEqual({ error: 'invalid_invite' });
+
+    const code = await inviteFor(h, 'carol');
+    // Refused before the code is spent: the same code then works for an acceptable device.
+    expect((await use(code, { ...fresh(), id: device.id })).body).toEqual({ error: 'device_keys_mismatch' });
+    // Typed loosely: lower case, spaces, O for 0.
+    expect((await use(` ${code.toLowerCase().replace(/-/g, ' ').replace(/0/g, 'o')} `)).status).toBe(200);
+    expect((await use(code)).body).toEqual({ error: 'invalid_invite' });
+
+    const late = await inviteFor(h, 'carol');
+    h.clock.now += 25 * 3_600_000;
+    expect((await use(late)).body).toEqual({ error: 'invalid_invite' });
+    h.clock.now -= 25 * 3_600_000;
+
+    await expect(signIn(h, 'mallory', device.id)).rejects.toThrow(/device_id_taken/);
+    const twice = [await inviteFor(h, 'Twin'), await inviteFor(h, 'twin')];
+    expect((await use(twice[0]!)).status).toBe(200);
+    expect((await use(twice[1]!)).body).toEqual({ error: 'account_name_taken' });
+    // /v1/auth allows 30 requests a minute: start the next tests in a fresh window.
+    h.clock.now += 60_000;
+  });
+
+  it('gives one account name to one account, also when two invites race, and asks old Google accounts to sign in again', async () => {
+    expect(await pendingAccountInvite(h.store, 'RACE', h.clock.now)).toBeNull();
+    const codes = await Promise.all([1, 2].map(async () => (await createInvite(h.store, { kind: 'account', name: 'Race' }, 60_000, h.clock.now)).code));
+    expect(await pendingAccountInvite(h.store, 'race', h.clock.now)).not.toBeNull();
+    const keys = () => ({ boxPublicKey: toB64(generateDeviceKeys().box.publicKey), signPublicKey: toB64(generateDeviceKeys().sign.publicKey) });
+    const results = await Promise.all(codes.map((code) => request(h.app).post('/v1/auth/invite').send({
+      code, device: { id: randomUUID(), name: 'd', platform: 'ubuntu', appVersion: '1', keys: keys() },
+    })));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(results.find((r) => r.status === 409)!.body).toEqual({ error: 'account_name_taken' });
+
+    // An account from before invites has no name: its sessions end with "sign in again", not a reply the app rejects.
+    const old = await signIn(h, 'google-era');
+    await h.store.c.users.updateOne({ _id: old.auth.user.id }, { $unset: { name: '', nameKey: '' } });
+    expect((await request(h.app).post('/v1/auth/refresh').send({ refreshToken: old.refresh })).body).toEqual({ error: 'invalid_refresh_token' });
+    h.clock.now += 60_000;
+  });
+
+  it('lets a connected device hand out a join code that adds a waiting device to its account', async () => {
+    const first = await signIn(h, 'jules');
+    const { body } = await request(h.app).post('/v1/devices/join-code').set(...bearer(first));
+    expect(body.code).toMatch(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){3}$/);
+    const keys = generateDeviceKeys();
+    const joined = await request(h.app).post('/v1/auth/invite').send({
+      code: body.code,
+      device: { id: randomUUID(), name: 'phone', platform: 'android', appVersion: '1', keys: { boxPublicKey: toB64(keys.box.publicKey), signPublicKey: toB64(keys.sign.publicKey) } },
+    });
+    expect(joined.body).toMatchObject({ user: { id: first.auth.user.id, name: 'jules' }, device: { status: 'pending' } });
+    // A waiting device cannot invite more devices.
+    expect((await request(h.app).post('/v1/devices/join-code').set('authorization', `Bearer ${joined.body.accessToken}`)).body).toEqual({ error: 'device_not_authorized' });
+    h.clock.now += 60_000;
   });
 
   it('rotates refresh tokens and revokes the session when an old one is replayed', async () => {
@@ -164,7 +216,7 @@ describe('sync', () => {
 
   it('rejects items under a retired key epoch and oversized or malformed batches', async () => {
     const d = await signIn(h, 'leo');
-    const user = await h.store.c.users.findOne({ googleSub: 'leo' });
+    const user = await h.store.c.users.findOne({ nameKey: 'leo' });
     await h.store.c.users.updateOne({ _id: user!._id }, { $set: { keyEpoch: 2 } });
     expect((await push(d, [upsert(encryptedItem(createKeyring()))])).body.results[0]).toMatchObject({ status: 'stale_epoch', currentEpoch: 2 });
     expect((await push(d, [upsert(encryptedItem(rotateKeyring(createKeyring())))])).body.results[0]).toMatchObject({ status: 'applied' });
@@ -280,7 +332,7 @@ describe('platform', () => {
     expect(health.body).toEqual({ ok: true });
     expect(health.headers['x-powered-by']).toBeUndefined();
     expect((await request(h.app).get('/nope')).body).toEqual({ error: 'not_found' });
-    expect((await request(h.app).post('/v1/auth/google').set('content-type', 'application/json').send('{bad')).body).toEqual({ error: 'invalid_json' });
+    expect((await request(h.app).post('/v1/auth/invite').set('content-type', 'application/json').send('{bad')).body).toEqual({ error: 'invalid_json' });
   });
 
   it('restores the original path behind the Vercel rewrite', () => {

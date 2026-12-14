@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
     "build": "node scripts/build-vercel.mjs",
+    "build:node": "node scripts/build-node.mjs",
+    "invite": "node --env-file-if-exists=.env scripts/dev.mjs invite",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

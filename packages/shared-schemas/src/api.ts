@@ -4,14 +4,68 @@ import { Device, DeviceKeys, DeviceName, KeyEnvelope, RecoveryEnvelope, Register
 import { MAX_BLOB_BYTES } from './item';
 import { Id, Key32, KeyEpoch, Millis, Signature } from './primitives';
 
+// ── server address ──────────────────────────────────────────────────────────────────────────
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * The sync server address a person enters: https, or plain http only to this machine (development,
+ * `adb reverse`). Messages are shown as they are. Normalized to the origin.
+ */
+export const ServerUrl = z.string().trim().max(2048).transform((s, ctx) => {
+  const fail = (message: string) => {
+    ctx.addIssue({ code: 'custom', message });
+    return z.NEVER;
+  };
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return fail('Enter the full server address, like https://clipply.example.com');
+  }
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK.has(u.hostname))) return fail('The server address must start with https://');
+  if (u.username || u.password || u.search || u.hash) return fail('Enter only the server address, without a login, ? or #');
+  // The server builds blob links from its own origin, so it must sit at the root of its host.
+  if (u.pathname !== '/') return fail('Enter only the server address, without a path, like https://clipply.example.com');
+  return u.origin;
+});
+
+/**
+ * Error text of AccountController.setServerUrl when the change would delete this device's history and
+ * keys of an account the new server does not know: the app asks the person, then retries with consent.
+ */
+export const ACCOUNT_DATA_AT_RISK = 'account_data_at_risk';
+
 // ── auth ────────────────────────────────────────────────────────────────────────────────────
 
-/** Google identifies the account only; it never grants vault access (docs/encryption.md §5). */
-export const GoogleSignInRequest = z.object({
-  idToken: z.string().min(20).max(4096),
+/** Crockford base32 without I, L, O and U: nothing to confuse when reading a code off another screen. */
+export const INVITE_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const INVITE_CODE_LENGTH = 20;
+
+/**
+ * A one-time code that lets a device into an account: an invite from the server's owner (creates the
+ * account) or a join code from a connected device (adds a device). Typed as people like: case, spaces
+ * and dashes do not matter, and O, I and L read as 0, 1 and 1 (Crockford). 100 random bits; the server keeps only a hash.
+ */
+export const InviteCode = z.string().max(64)
+  .transform((s) => s.toUpperCase().replace(/[\s-]/g, '').replace(/[IL]/g, '1').replace(/O/g, '0'))
+  .pipe(z.string().regex(new RegExp(`^[${INVITE_CODE_ALPHABET}]{${INVITE_CODE_LENGTH}}$`), 'That code is not complete. Check it and try again.'));
+
+/** Groups of five for reading and typing: ABCDE-FGHJK-MNPQR-STVWX. */
+export const formatInviteCode = (code: string): string => code.match(/.{1,5}/g)?.join('-') ?? code;
+
+/** What the server's owner calls the account (a name or an email); shown on every device. */
+export const AccountName = z.string().trim().min(1).max(64);
+
+/** An invite or join code identifies the account; it never grants vault access (docs/encryption.md §5). */
+export const InviteSignInRequest = z.object({
+  code: InviteCode,
   device: RegisterDeviceRequest,
 });
-export type GoogleSignInRequest = z.infer<typeof GoogleSignInRequest>;
+export type InviteSignInRequest = z.infer<typeof InviteSignInRequest>;
+
+export const JoinCodeResponse = z.object({ code: z.string(), expiresAt: Millis });
+export type JoinCodeResponse = z.infer<typeof JoinCodeResponse>;
 
 export const RefreshToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
@@ -19,7 +73,7 @@ export const AuthResponse = z.object({
   accessToken: z.string(),
   accessExpiresAt: Millis,
   refreshToken: RefreshToken,
-  user: z.object({ id: Id, email: z.email() }),
+  user: z.object({ id: Id, name: AccountName }),
   device: Device,
 });
 export type AuthResponse = z.infer<typeof AuthResponse>;

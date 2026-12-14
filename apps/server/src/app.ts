@@ -6,12 +6,11 @@ import type { Store } from './db';
 import { errorHandler, HttpError } from './errors';
 import { auth, requireAuthorizedDevice } from './middleware/auth';
 import { rateLimit } from './middleware/rateLimit';
-import type { GoogleVerifier } from './modules/auth/google';
 import { authRoutes } from './modules/auth/routes';
 import { clipboardRoutes } from './modules/clipboard/routes';
 import { deviceRoutes } from './modules/devices/routes';
 import { runGc } from './modules/maintenance/gc';
-import { destroy, type CloudinaryConfig } from './modules/storage/cloudinary';
+import { blobStore } from './modules/storage/blobs';
 import { storageRoutes } from './modules/storage/routes';
 import { syncRoutes } from './modules/sync/routes';
 import { vaultRoutes } from './modules/vault/routes';
@@ -19,20 +18,17 @@ import { vaultRoutes } from './modules/vault/routes';
 export interface AppDeps {
   config: Config;
   store: Store;
-  verifyGoogle: GoogleVerifier;
   log: Logger;
   now?: () => number;
   fetch?: typeof fetch;
 }
 
-/** Stateless: everything lives in MongoDB, so any serverless instance can serve any request. */
+/** Stateless apart from disk blobs (STORAGE=disk): everything else lives in MongoDB, so any instance can serve any request. */
 export function createApp(d: AppDeps): Express {
   const now = d.now ?? Date.now;
   const { config, store } = d;
-  const cloudinary: CloudinaryConfig = {
-    cloudName: config.CLOUDINARY_CLOUD_NAME, apiKey: config.CLOUDINARY_API_KEY, apiSecret: config.CLOUDINARY_API_SECRET,
-  };
-  const destroyBlob = (key: string): Promise<boolean> => destroy(cloudinary, key, Math.floor(now() / 1000), d.fetch);
+  const blobs = blobStore(config, now, d.fetch);
+  const destroyBlob = (key: string): Promise<boolean> => blobs.destroy(key);
 
   const app = express();
   app.disable('x-powered-by');
@@ -66,7 +62,9 @@ export function createApp(d: AppDeps): Express {
     res.json({ ok: true });
   });
 
-  v1.use('/auth', rateLimit(store, 'auth', 30, 60, now), authRoutes({ store, verifyGoogle: d.verifyGoogle, jwtSecret: config.JWT_SECRET, now }));
+  // Disk storage serves blobs itself; each request is authorized by its URL signature, not a bearer token.
+  if (blobs.routes) v1.use('/storage/blob', rateLimit(store, 'blob', 600, 60, now), blobs.routes);
+  v1.use('/auth', rateLimit(store, 'auth', 30, 60, now), authRoutes({ store, jwtSecret: config.JWT_SECRET, now }));
 
   const authed = Router();
   authed.use(auth(store, config.JWT_SECRET, now));
@@ -75,7 +73,7 @@ export function createApp(d: AppDeps): Express {
   authed.use('/vault', rateLimit(store, 'vault', 60, 60, now), vaultRoutes(store, now));
   authed.use('/sync', requireAuthorizedDevice, syncRoutes(store, now, destroyBlob));
   authed.use('/items', requireAuthorizedDevice, clipboardRoutes(store));
-  authed.use('/storage', requireAuthorizedDevice, rateLimit(store, 'storage', 300, 60, now), storageRoutes(store, cloudinary, now));
+  authed.use('/storage', requireAuthorizedDevice, rateLimit(store, 'storage', 300, 60, now), storageRoutes(store, blobs, now));
 
   // Vercel Cron calls this with `Authorization: Bearer $CRON_SECRET`.
   v1.get('/internal/gc', async (req, res) => {

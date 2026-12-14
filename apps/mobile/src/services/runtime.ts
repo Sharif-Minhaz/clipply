@@ -1,6 +1,5 @@
 import { App as CapApp } from '@capacitor/app';
 import { CapacitorHttp } from '@capacitor/core';
-import { SocialLogin } from '@capgo/capacitor-social-login';
 import { z } from 'zod';
 import {
   concat, createKeyring, fromB64, fromUtf8, generateDeviceKeys, initCrypto, parseKeyring, serializeKeyring, toB64,
@@ -129,11 +128,8 @@ export async function boot(): Promise<Runtime> {
     });
   });
 
-  const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
-  // The background upload worker reads these from the same Keystore-backed store.
-  if (apiUrl) await secure.set('config', JSON.stringify({ apiUrl }));
   controller = new AccountController({
-    baseUrl: apiUrl || undefined,
+    baseUrl: (import.meta.env.VITE_API_URL as string | undefined) || undefined,
     db,
     library,
     identity: { deviceId: vault.deviceId, keys: vault.keys },
@@ -164,15 +160,6 @@ export async function boot(): Promise<Runtime> {
         throw new ApiError(status === 401 ? 'unauthorized' : status === 403 ? 'forbidden' : 'server', `session renewal failed (HTTP ${status})`, status);
       }
     },
-    googleIdToken: async () => {
-      const webClientId = import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID as string | undefined;
-      if (!webClientId) throw new Error('Google sign-in is not configured in this build');
-      // Only the ID token is needed (the server verifies it); no Google API access, so skip the scope authorization step.
-      await SocialLogin.initialize({ google: { webClientId, mode: 'online', skipAuthOnlyAuthorizationAfterSignIn: true } });
-      const { result } = await SocialLogin.login({ provider: 'google', options: {} });
-      if (result.responseType !== 'online' || !result.idToken) throw new Error('Google did not return an account');
-      return result.idToken;
-    },
     uploadBlob: async (url, fields, ciphertext) => {
       const { json } = await ClipplyNative.uploadBlob({ url, fields, data: bytesToB64(ciphertext) });
       return JSON.parse(json) as { public_id: string; version: number; signature: string; bytes: number };
@@ -181,9 +168,15 @@ export async function boot(): Promise<Runtime> {
     log: log.child('account'),
   });
   const account = controller;
+  // The background upload worker reads the server address from the same Keystore-backed store.
+  const shareServerUrl = async (): Promise<void> => {
+    const apiUrl = account.getServerUrl();
+    await (apiUrl ? secure.set('config', JSON.stringify({ apiUrl })) : secure.remove('config'));
+  };
   // Network work (device list, vault state, key refresh) must not hold up the first screen: history
   // is local. Status updates reach the UI when it finishes; init starts the first sync itself.
-  const accountReady = account.init().catch((error: unknown) => log.warn('account init failed', { error }));
+  const accountReady = account.init().catch((error: unknown) => log.warn('account init failed', { error })).then(shareServerUrl)
+    .catch((error: unknown) => log.warn('server address not shared with the upload worker', { error }));
 
   let lastSelfWrite: string | null = null;
   /** `createdAt` set (inbox entries): keep the original time, so a screenshot taken while Clipply was closed sorts where it happened. */
@@ -404,12 +397,9 @@ export async function boot(): Promise<Runtime> {
   const accountClient: AccountClient = {
     status: async () => account.getStatus(),
     onStatus: (cb) => account.onStatus(cb),
-    signIn: () => account.signIn(),
-    signOut: async () => {
-      await account.signOut();
-      // Forget the Google account Credential Manager remembered, so the next sign-in shows the picker.
-      await SocialLogin.logout({ provider: 'google' }).catch((error: unknown) => log.debug('google logout failed', { error }));
-    },
+    signIn: (code) => account.signIn(code),
+    joinCode: () => account.joinCode(),
+    signOut: () => account.signOut(),
     syncNow: () => account.sync(),
     enrollment: () => account.enrollment(),
     acceptEnrollment: () => account.acceptEnrollment(),
@@ -431,6 +421,10 @@ export async function boot(): Promise<Runtime> {
     setSyncPaused: async (paused) => {
       await account.setSyncPaused(paused);
       await ClipplyNative.setBackgroundUpload({ enabled: !paused });
+    },
+    setServerUrl: async (url, discardAccountData) => {
+      await account.setServerUrl(url, discardAccountData);
+      await shareServerUrl();
     },
   };
 

@@ -76,7 +76,7 @@ Rule of thumb: **if it is not platform I/O, it lives in a package.** Apps only w
 1. Single-instance lock, logger with file sink, `initCrypto()`.
 2. `openNodeSqlite()` + `migrate()` → `SqlDb`.
 3. `openVault(safeStorage, …)` → `ready` / `no_keyring` / `error` ([vault.ts](../apps/desktop/electron/main/vault.ts)). Refuses to store keys without a real OS keyring.
-4. Build `ClipLibrary`, `AccountController` (with `googleSignIn`, `uploadBlob`/`downloadBlob`, `sessionStore` from `account/`), `UpdateChecker`, `LinkPreviewer`.
+4. Build `ClipLibrary`, `AccountController` (with `uploadBlob`/`downloadBlob`, `sessionStore` from `account/`), `UpdateChecker`, `LinkPreviewer`.
 5. `new DesktopCore(deps).start()` — starts the clipboard provider and screenshot watcher.
 6. `registerIpc(...)`, tray, window, `account.startScheduler()` (60 s probe + debounced sync after local changes).
 
@@ -89,7 +89,7 @@ Rule of thumb: **if it is not platform I/O, it lives in a package.** Apps only w
 | `electron/main/screenshot/watcher.ts` | Watches the screenshot folder, imports new images |
 | `electron/main/ipc.ts` | Every IPC handler; rejects frames outside `allowedOrigin` |
 | `electron/shared/api.ts` | `CH` channel names + `DesktopApi` type shared by main, preload, renderer |
-| `electron/main/account/` | Google OAuth (loopback + PKCE), blob transport, session storage |
+| `electron/main/account/` | blob transport, session storage |
 | `electron/main/updater.ts` | AppImage / deb self-update after SHA-512 check |
 | `electron/main/{tray,window,shortcuts,autostart}` | Tray menu, window toggle, GNOME `Super+V` binding, autostart entry |
 
@@ -124,7 +124,7 @@ Rule of thumb: **if it is not platform I/O, it lives in a package.** Apps only w
 ### Lifecycle (`runtime.ts` → `boot()`)
 
 1. `initCrypto()`, `openCapacitorDb()` + `migrate()`, `loadVault()` from `SecureStore` (creates keyring + device keys on first run).
-2. Build `ClipLibrary`, `AccountController` (Google sign-in via `@capgo/capacitor-social-login`, HTTP via `CapacitorHttp`).
+2. Build `ClipLibrary`, `AccountController` (HTTP via `CapacitorHttp`).
 3. `drainInbox()` → import captures made while closed; apply retention.
 4. `resume` → drain inbox, sync, `startScheduler()`; `pause` → `stopScheduler()`. **Nothing runs in the background except WorkManager jobs the OS triggers.**
 5. Returns `Runtime` (`client`, `account`, `updates`, settings, backup) to `App.tsx`.
@@ -135,11 +135,11 @@ Rule of thumb: **if it is not platform I/O, it lives in a package.** Apps only w
 
 ```text
 vercel.ts (cached MongoClient + app per warm instance)  |  local.ts (dev)
-  └─ createApp({ config, store, verifyGoogle, log })
+  └─ createApp({ config, store, log })
        headers: no-store, nosniff, no-referrer, CORS allow-list
        express.json({ limit: '4mb' })
        /v1/health
-       /v1/auth            rateLimit('auth') → authRoutes          (Google ID token → JWT + refresh)
+       /v1/auth            rateLimit('auth') → authRoutes          (one-time code → JWT + refresh)
        ── auth(JWT) → rateLimit('api') ───────────────────────────────────────────────
        /v1/devices         deviceRoutes                            (list, rename, revoke)
        /v1/vault           rateLimit('vault') → vaultRoutes        (init, envelopes, enrollment, recover)
@@ -155,7 +155,7 @@ vercel.ts (cached MongoClient + app per warm instance)  |  local.ts (dev)
 
 | Module | Endpoints | Notes |
 |---|---|---|
-| `auth/` | `POST /google`, `/refresh`, `/logout` | `tokens.ts`: 15-min JWT, rotating 90-day refresh token stored as SHA-256 hash; replay revokes |
+| `auth/` | `POST /invite`, `/refresh`, `/logout`; `invites.ts` (codes) | `tokens.ts`: 15-min JWT, rotating 90-day refresh token stored as SHA-256 hash; replay revokes |
 | `devices/` | `GET /`, `PATCH /:id`, `POST /:id/revoke` | Revoke marks its sessions revoked, deletes its envelope |
 | `vault/` | `GET /state`, `POST /init`, `GET /envelope`, `POST /claim/:deviceId`, `GET /enrollment`, `POST /envelopes`, `POST /recover` | Relays sealed, signed envelopes; checks signer is authorized |
 | `sync/` | `GET /head`, `GET /pull`, `POST /push` | `service.ts`: `applyPush` (conflict / stale epoch / idempotency), `pull` |
@@ -166,7 +166,7 @@ vercel.ts (cached MongoClient + app per warm instance)  |  local.ts (dev)
 
 | MongoDB collection | Holds | Index / TTL |
 |---|---|---|
-| `users` | `googleSub`, email, `seq`, `keyEpoch`, `purgeFloor`, `vault.recovery` (sealed) | unique `googleSub` |
+| `users` | `name`, `nameKey`, `seq`, `keyEpoch`, `purgeFloor`, `vault.recovery` (sealed) | unique `nameKey` |
 | `devices` | name, platform, app version, status, public keys, enrollment, `revokedAt` | `userId`; revoked rows TTL 30 days |
 | `device_key_envelopes` | keyring sealed per device + signature | `userId` |
 | `device_key_envelope_history` | every envelope per device and vault version, replayed by a device that missed several roster changes | `{deviceId, version}`, TTL 365 d on `createdAt` |

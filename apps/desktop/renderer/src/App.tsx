@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
 import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, ContourLines, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { AddClip, AppVersion, ClipList, ContourLines, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -108,6 +108,7 @@ export function App() {
       </main>
       {/* Bottom centre, level with the + button in the corner. */}
       <ScrollToTop target={mainRef} className="absolute bottom-9.5 left-1/2 z-10 -translate-x-1/2" />
+      <FirstRunServerPrompt account={window.clipply.account} />
       </div>
     </div>
   );

@@ -55,23 +55,19 @@ jobs:
 
       - name: Write build config and signing key
         env:
+          # Optional default server address; empty: people enter their own server in the app.
           MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
-          MAIN_VITE_GOOGLE_CLIENT_ID: ${{ vars.MAIN_VITE_GOOGLE_CLIENT_ID }}
-          MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_SECRET }}
           VITE_API_URL: ${{ vars.VITE_API_URL }}
-          VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          for k in MAIN_VITE_API_URL MAIN_VITE_GOOGLE_CLIENT_ID MAIN_VITE_GOOGLE_CLIENT_SECRET VITE_API_URL \
-                   VITE_GOOGLE_WEB_CLIENT_ID ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          for k in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             [ -n "${!k}" ] || { echo "::error::$k is not set in the release environment (see docs/release.md)"; exit 1; }
           done
-          printf 'MAIN_VITE_API_URL=%s\nMAIN_VITE_GOOGLE_CLIENT_ID=%s\nMAIN_VITE_GOOGLE_CLIENT_SECRET=%s\n' \
-            "$MAIN_VITE_API_URL" "$MAIN_VITE_GOOGLE_CLIENT_ID" "$MAIN_VITE_GOOGLE_CLIENT_SECRET" > apps/desktop/.env
-          printf 'VITE_API_URL=%s\nVITE_GOOGLE_WEB_CLIENT_ID=%s\n' "$VITE_API_URL" "$VITE_GOOGLE_WEB_CLIENT_ID" > apps/mobile/.env
+          printf 'MAIN_VITE_API_URL=%s\n' "$MAIN_VITE_API_URL" > apps/desktop/.env
+          printf 'VITE_API_URL=%s\n' "$VITE_API_URL" > apps/mobile/.env
           cd apps/mobile/android
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > clipply-release.jks
           printf 'storeFile=clipply-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
@@ -123,15 +119,9 @@ jobs:
 
       - name: Write build config
         env:
+          # Optional default server address; empty: people enter their own server in the app.
           MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
-          MAIN_VITE_GOOGLE_CLIENT_ID: ${{ vars.MAIN_VITE_GOOGLE_CLIENT_ID }}
-          MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIN_VITE_GOOGLE_CLIENT_SECRET }}
-        run: |
-          for k in MAIN_VITE_API_URL MAIN_VITE_GOOGLE_CLIENT_ID MAIN_VITE_GOOGLE_CLIENT_SECRET; do
-            [ -n "${!k}" ] || { echo "::error::$k is not set in the release environment (see docs/release.md)"; exit 1; }
-          done
-          printf 'MAIN_VITE_API_URL=%s\nMAIN_VITE_GOOGLE_CLIENT_ID=%s\nMAIN_VITE_GOOGLE_CLIENT_SECRET=%s\n' \
-            "$MAIN_VITE_API_URL" "$MAIN_VITE_GOOGLE_CLIENT_ID" "$MAIN_VITE_GOOGLE_CLIENT_SECRET" > apps/desktop/.env
+        run: printf 'MAIN_VITE_API_URL=%s\n' "$MAIN_VITE_API_URL" > apps/desktop/.env
 
       - name: Build Windows installer
         run: node scripts/release.mjs build windows

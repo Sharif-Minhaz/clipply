@@ -11,9 +11,10 @@ import type { AuthResponse, EncryptedItem } from '@clipply/shared-schemas';
 import { createApp } from '../src/app';
 import type { Config } from '../src/config';
 import { createStore, ensureIndexes, type Store } from '../src/db';
+import { ACCOUNT_INVITE_TTL_MS, createInvite, nameKey } from '../src/modules/auth/invites';
 
 export const config: Config = {
-  MONGODB_URI: 'mongodb://unused', MONGODB_DB: 'clipply_test', JWT_SECRET: 'x'.repeat(40), GOOGLE_CLIENT_IDS: ['client'],
+  MONGODB_URI: 'mongodb://unused', MONGODB_DB: 'clipply_test', JWT_SECRET: 'x'.repeat(40), STORAGE: 'cloudinary', STORAGE_DIR: '/unused',
   CLOUDINARY_CLOUD_NAME: 'demo', CLOUDINARY_API_KEY: '1234', CLOUDINARY_API_SECRET: 'cloud-secret', CRON_SECRET: 'c'.repeat(20),
   CORS_ORIGINS: ['https://localhost'],
 };
@@ -28,7 +29,7 @@ export interface Harness {
 }
 
 /** Real MongoDB (in-memory replica set, so transactions work) behind the real Express app. */
-export async function startHarness(): Promise<Harness> {
+export async function startHarness(overrides: Partial<Config> = {}): Promise<Harness> {
   await initCrypto();
   const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
   const client = new MongoClient(replSet.getUri());
@@ -39,12 +40,7 @@ export async function startHarness(): Promise<Harness> {
   const clock = { now: Date.UTC(2026, 10, 22) };
   const fetchCalls: string[] = [];
   const app = createApp({
-    config, store, log: createLogger('test', { sink: (r) => logs.push(r), level: 'debug' }), now: () => clock.now,
-    // Google tokens in tests are "google:<sub>:<email>".
-    verifyGoogle: async (t) => {
-      const [p, sub, email] = t.split(':');
-      return p === 'google' && sub && email ? { sub, email } : null;
-    },
+    config: { ...config, ...overrides }, store, log: createLogger('test', { sink: (r) => logs.push(r), level: 'debug' }), now: () => clock.now,
     fetch: (async (url: string) => {
       fetchCalls.push(String(url));
       return new Response(JSON.stringify({ result: 'ok' }), { status: 200 });
@@ -60,10 +56,17 @@ export interface TestDevice {
   auth: AuthResponse;
 }
 
+/** A one-time code into account `name`, as the owner's CLI makes it: creates the account on first use, then adds devices. */
+export async function inviteFor(h: Harness, name: string): Promise<string> {
+  const user = await h.store.c.users.findOne({ nameKey: nameKey(name) });
+  const invite = user ? { kind: 'device' as const, userId: user._id } : { kind: 'account' as const, name };
+  return (await createInvite(h.store, invite, ACCOUNT_INVITE_TTL_MS, h.clock.now)).code;
+}
+
 export async function signIn(h: Harness, sub: string, deviceId: string = randomUUID()): Promise<TestDevice> {
   const keys = generateDeviceKeys();
-  const res = await request(h.app).post('/v1/auth/google').send({
-    idToken: `google:${sub}:${sub}@example.com`,
+  const res = await request(h.app).post('/v1/auth/invite').send({
+    code: await inviteFor(h, sub),
     device: { id: deviceId, name: `dev-${deviceId.slice(0, 4)}`, platform: 'ubuntu', appVersion: '0.1.0', keys: { boxPublicKey: toB64(keys.box.publicKey), signPublicKey: toB64(keys.sign.publicKey) } },
   });
   if (res.status !== 200) throw new Error(`sign-in failed ${res.status} ${JSON.stringify(res.body)}`);

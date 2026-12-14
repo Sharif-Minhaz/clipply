@@ -11,7 +11,7 @@ describe('friendlyError', () => {
     const shown = friendlyError(new ApiError('GET /v1/vault/envelope → 404: no_envelope'));
     expect(shown).toBe('The other device has not finished approving this one yet. Confirm the same code there, then try again.');
     expect(friendlyError(new Error("Error invoking remote method 'account:acceptEnrollment': ApiError: GET /v1/vault/envelope → 404: no_envelope"))).toBe(shown);
-    expect(friendlyError('POST /v1/auth/google → 401: invalid_google_token')).toBe('Google sign-in did not complete. Try signing in again.');
+    expect(friendlyError('POST /v1/auth/invite → 401: invalid_invite')).toBe('That code is not valid any more. Codes work once and expire: ask for a new one.');
   });
 
   it('falls back by status and kind, never showing paths or codes', () => {
@@ -36,6 +36,6 @@ describe('friendlyError', () => {
 
   it('leaves messages written for people alone', () => {
     expect(friendlyError(new Error('This device was removed from your account.'))).toBe('This device was removed from your account.');
-    expect(errorText(new ApiError('POST /v1/auth/google → 409: device_id_taken'))).toMatch(/device_id_taken$/);
+    expect(errorText(new ApiError('POST /v1/auth/invite → 409: device_id_taken'))).toMatch(/device_id_taken$/);
   });
 });

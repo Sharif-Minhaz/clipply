@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import {
-  AuthResponse, Device, DeviceList, DownloadUrlResponse, EnrollmentResponse, EnvelopeHistoryResponse, EnvelopeResponse, PullResponse, PushResponse,
+  AuthResponse, Device, DeviceList, JoinCodeResponse, DownloadUrlResponse, EnrollmentResponse, EnvelopeHistoryResponse, EnvelopeResponse, PullResponse, PushResponse,
   RecoverResponse, ServerItem, SyncHead, UploadSignatureResponse, VaultStateResponse,
-  type ClaimDeviceRequest, type ConfirmUploadRequest, type GoogleSignInRequest, type InitVaultRequest, type PairDeviceRequest, type PublishEnvelopesRequest, type PushRequest,
+  type ClaimDeviceRequest, type ConfirmUploadRequest, type InviteSignInRequest, type InitVaultRequest, type PairDeviceRequest, type PublishEnvelopesRequest, type PushRequest,
   type RecoverRequest, type RefreshRequest, type UploadSignatureRequest,
 } from '@clipply/shared-schemas';
 
@@ -32,7 +32,8 @@ export class ApiError extends Error {
 }
 
 export interface ApiClientOptions {
-  baseUrl: string;
+  /** A function when the server can change while the client lives (a setting). */
+  baseUrl: string | (() => string);
   /** Current access token, or null when signed out. */
   getAccessToken: () => Promise<string | null>;
   /** Called once on 401; resolves true if a new access token is now available. */
@@ -49,7 +50,7 @@ const STATUS_KIND: Record<number, ApiErrorKind> = {
 export function createApiClient(options: ApiClientOptions) {
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const timeoutMs = options.timeoutMs ?? 15_000;
-  const base = options.baseUrl.replace(/\/+$/, '');
+  const base = (): string => (typeof options.baseUrl === 'string' ? options.baseUrl : options.baseUrl()).replace(/\/+$/, '');
 
   async function send(method: string, path: string, body: unknown, authed: boolean): Promise<Response> {
     const token = authed ? await options.getAccessToken() : null;
@@ -57,7 +58,7 @@ export function createApiClient(options: ApiClientOptions) {
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
     try {
-      return await doFetch(`${base}${path}`, {
+      return await doFetch(`${base()}${path}`, {
         method,
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -113,12 +114,13 @@ export function createApiClient(options: ApiClientOptions) {
     push: (body: PushRequest) => request('POST', '/v1/sync/push', PushResponse, body),
     getItem: (id: string) => request('GET', `/v1/items/${encodeURIComponent(id)}`, ServerItem),
 
-    // Auth calls carry no access token; the refresh token is the credential.
-    signInWithGoogle: (body: GoogleSignInRequest) => request('POST', '/v1/auth/google', AuthResponse, body, false),
+    // Auth calls carry no access token; the one-time code or the refresh token is the credential.
+    signInWithInvite: (body: InviteSignInRequest) => request('POST', '/v1/auth/invite', AuthResponse, body, false),
     refresh: (body: RefreshRequest) => request('POST', '/v1/auth/refresh', AuthResponse, body, false),
     logout: (body: RefreshRequest) => request('POST', '/v1/auth/logout', NoContent, body, false),
 
     listDevices: () => request('GET', '/v1/devices', DeviceList),
+    joinCode: () => request('POST', '/v1/devices/join-code', JoinCodeResponse),
     renameDevice: (id: string, name: string) => request('PATCH', `/v1/devices/${encodeURIComponent(id)}`, Device, { name }),
     revokeDevice: (id: string) => request('POST', `/v1/devices/${encodeURIComponent(id)}/revoke`, Device),
 
@@ -137,6 +139,7 @@ export function createApiClient(options: ApiClientOptions) {
     /** `chunk`: which part of a large body; the whole body otherwise. */
     downloadUrl: (itemId: string, chunk?: number) =>
       request('GET', `/v1/storage/download-url?itemId=${encodeURIComponent(itemId)}${chunk === undefined ? '' : `&chunk=${chunk}`}`, DownloadUrlResponse),
+
   };
 }
 

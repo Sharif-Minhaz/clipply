@@ -49,9 +49,9 @@ In selection mode, **Copy as text** joins the selected text clips (in the order 
 ## Privacy and what the server sees
 
 - Keys are created on your devices and never reach the server in readable form. The API, MongoDB Atlas, Cloudinary and Vercel only receive ciphertext.
-- Google sign-in identifies the account only; it does not derive or unlock any key. Taking over the server or your Google login does not decrypt your history.
+- A one-time sign-in code identifies the account only; it does not derive or unlock any key. Taking over the server or a sign-in code does not decrypt your history.
 - A new device gets your keys only after you pair it with an existing one (QR code, or a 12-digit code between two computers). The server cannot add a device by itself.
-- No analytics, ads, crash reporting or third-party SDKs. Network traffic goes to your Clipply API, Google (sign-in), Cloudinary (encrypted blobs), GitHub (update check, see [below](#in-app-update-check)) and, if link previews are on, the linked page's preview image.
+- No analytics, ads, crash reporting or third-party SDKs. Network traffic goes to your Clipply API, Cloudinary (encrypted blobs), GitHub (update check, see [below](#in-app-update-check)) and, if link previews are on, the linked page's preview image.
 
 | Data | Server can read? | Notes |
 |---|---|---|
@@ -59,7 +59,7 @@ In selection mode, **Copy as text** joins the selected text clips (in the order 
 | Type, title, favorite, pinned, text recognized in images, source device, timestamps | No | Inside the encrypted `meta` field; filtering and search run locally |
 | Vault keys, device private keys, recovery key | Never sent | Only public keys and sealed keyrings reach the server |
 | Exact content length | No | Padded to size buckets (256 B / 4 KiB / 64 KiB steps) |
-| Google email, device names, platform, app version, last-seen time | Yes | Needed for the account and the Devices screen before unlock |
+| Account name, device names, platform, app version, last-seen time | Yes | Needed for the account and the Devices screen before unlock |
 | Item count, padded sizes, sync timing | Yes | Unavoidable for any sync service |
 | IP address | Yes | Seen by Vercel; the API keeps it only in a sign-in rate-limit counter, deleted within ~2 minutes |
 
@@ -129,8 +129,8 @@ Screenshots of the production MongoDB Atlas database and Cloudinary account (the
   ![MongoDB Atlas clipboard_items collection: dek, meta and body fields are long random-looking base64 strings](docs/screenshots/mongodb-clipboard-items.png)
 - **`device_key_envelopes`:** keyrings sealed to one device each, with an Ed25519 signature and `signerDeviceId`; `epoch: 2` shows a rotation after a device removal. Earlier envelopes live in `device_key_envelope_history` (365 days).
   ![MongoDB Atlas device_key_envelopes collection: sealed keyrings with signatures](docs/screenshots/mongodb-key-envelopes.png)
-- **`users`:** `googleSub`, email, `seq` counter, `keyEpoch`, and `vault.recovery` (recovery public keys plus the keyring sealed to them).
-  ![MongoDB Atlas users collection: googleSub, email, seq counter, keyEpoch and a sealed recovery envelope](docs/screenshots/mongodb-users.png)
+- **`users`:** account name, `seq` counter, `keyEpoch`, and `vault.recovery` (recovery public keys plus the keyring sealed to them).
+  ![MongoDB Atlas users collection: account name, seq counter, keyEpoch and a sealed recovery envelope (screenshot from before invite sign-in, still showing the old googleSub and email fields)](docs/screenshots/mongodb-users.png)
 - **`devices`:** name, platform, app version, status (`pending` / `authorized` / `revoked`) and public keys only; revoked records are deleted after 30 days.
   ![MongoDB Atlas devices collection: device name, platform, app version, status and public keys](docs/screenshots/mongodb-devices.png)
 - **`encrypted_objects`:** which Cloudinary blob belongs to which item, padded size and lifecycle state; no content or file names.
@@ -151,7 +151,7 @@ A full dump yields emails, device names and encrypted blobs, not clipboard conte
 ## Devices, recovery key and removal
 
 - **First device:** signing in creates the vault, the device key-pair and a **recovery key** (shown once). Save it; it cannot be shown again or reset.
-- **Adding a device:** sign in with the same Google account; the new device stays `pending` with no access to items, and your other devices show "*Device* wants to join your account". Pair by QR code (either device shows it, the phone scans: **Devices → Scan its QR code** or **Devices → Show this device's QR code**). The code carries a fingerprint of the showing device's public keys and a one-time secret valid 10 minutes that never passes through the server. Two computers without a camera: tap **Approve** and compare the 12-digit code on both screens. The approving device then seals the keyring to the new device and signs it.
+- **Adding a device:** sign in with a join code from a connected device (Devices, Add a device); the new device stays `pending` with no access to items, and your other devices show "*Device* wants to join your account". Pair by QR code (either device shows it, the phone scans: **Devices → Scan its QR code** or **Devices → Show this device's QR code**). The code carries a fingerprint of the showing device's public keys and a one-time secret valid 10 minutes that never passes through the server. Two computers without a camera: tap **Approve** and compare the 12-digit code on both screens. The approving device then seals the keyring to the new device and signs it.
 - **Lost every device:** enter the recovery key on a new device. It proves possession with a signature (the key is never sent) and opens the recovery copy of the keyring. Losing all devices and the recovery key means nobody, including the developer, can decrypt the history.
 - **Removing a device:** its sessions and keyring copy are revoked immediately. A remaining device rotates the vault key, so later items use a key the removed device never had; if it ever held the recovery key, a new one is generated. You can also replace the recovery key at any time.
 - **Signing out** deletes this device's keys and local history only; the server copy is untouched.
@@ -177,7 +177,7 @@ From [AndroidManifest.xml](apps/mobile/android/app/src/main/AndroidManifest.xml)
 
 | Permission | Why |
 |---|---|
-| `INTERNET` | Sync, Google sign-in, encrypted blob upload/download |
+| `INTERNET` | Sync, sign-in, encrypted blob upload/download |
 | `READ_MEDIA_IMAGES` (13+) / `READ_EXTERNAL_STORAGE` (12 and below) | Only if you enable "Import new screenshots"; only new files in `Screenshots` |
 | `REQUEST_INSTALL_PACKAGES` | Only to open the installer for Clipply's own APK when you tap **Update** |
 
@@ -236,7 +236,7 @@ Full threat model: [docs/encryption.md §8](docs/encryption.md#8-threat-model).
 
 ## Run your own server
 
-Deploy the API on free tiers (Vercel Hobby, MongoDB Atlas M0, Cloudinary Free, a Google OAuth client) and build the apps with your API URL: [docs/deployment.md](docs/deployment.md).
+Run the API on your own machine with Docker ([docs/self-hosting.md](docs/self-hosting.md)), or on free tiers (Vercel Hobby, MongoDB Atlas M0, Cloudinary Free): [docs/deployment.md](docs/deployment.md).
 
 ---
 
@@ -308,7 +308,8 @@ Losing the keystore forces users to uninstall to update and changes the publishe
 - [Encryption](docs/encryption.md): key hierarchy, ciphertext format, enrollment, recovery, rotation, threat model
 - [Synchronization](docs/synchronization.md): ordering, conflicts, loop prevention
 - [Backend](docs/backend.md): API, collections, limits, maintenance
-- [Deployment](docs/deployment.md): MongoDB Atlas, Cloudinary, Google OAuth, Vercel
+- [Self-hosting](docs/self-hosting.md): Docker, storage, accounts and invite codes
+- [Deployment](docs/deployment.md): MongoDB Atlas, Cloudinary, Vercel
 - [Desktop](docs/desktop.md): GNOME Wayland/X11 clipboard, screenshots, tray, shortcuts
 - [Android](docs/android.md): clipboard limits, capture entry points, battery
 - [Release](docs/release.md): CI and local release paths

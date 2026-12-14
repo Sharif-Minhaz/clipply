@@ -146,7 +146,9 @@ export function registerIpc(d: IpcDeps): void {
     return a;
   };
   handle(CH.accountStatus, z.tuple([]), () => acct().getStatus());
-  handle(CH.signIn, z.tuple([]), () => acct().signIn());
+  // AccountController checks the code itself (InviteCode) and explains what is wrong with it.
+  handle(CH.signIn, z.tuple([z.string().max(64)]), (code) => acct().signIn(code));
+  handle(CH.joinCode, z.tuple([]), () => acct().joinCode());
   handle(CH.signOut, z.tuple([]), () => acct().signOut());
   handle(CH.syncNow, z.tuple([]), () => acct().sync());
   handle(CH.enrollment, z.tuple([]), () => acct().enrollment());
@@ -163,4 +165,6 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.rename, z.tuple([Id, DeviceName]), (id, name) => acct().rename(id, name));
   handle(CH.replaceRecoveryKey, z.tuple([]), () => acct().replaceRecoveryKey());
   handle(CH.setSyncPaused, z.tuple([z.boolean()]), (paused) => acct().setSyncPaused(paused));
+  // AccountController validates the address itself (ServerUrl) and explains what is wrong with it.
+  handle(CH.setServerUrl, z.tuple([z.string().max(2048).nullable(), z.boolean()]), (url, discard) => acct().setServerUrl(url, discard));
 }

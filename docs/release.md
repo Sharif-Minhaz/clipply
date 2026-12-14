@@ -38,7 +38,6 @@ Open **Settings → Environments → release → Environment secrets → Add sec
 | `ANDROID_KEYSTORE_PASSWORD` | `storePassword` in `apps/mobile/android/keystore.properties` |
 | `ANDROID_KEY_ALIAS` | `keyAlias` in the same file |
 | `ANDROID_KEY_PASSWORD` | `keyPassword` in the same file |
-| `MAIN_VITE_GOOGLE_CLIENT_SECRET` | `apps/desktop/.env` |
 
 The base64 text is as sensitive as the `.jks` file. Paste it only into the GitHub secret field, and don't save it to a file or send it in chat.
 
@@ -46,10 +45,8 @@ The base64 text is as sensitive as the `.jks` file. Paste it only into the GitHu
 
 | Variable | Value from |
 |---|---|
-| `MAIN_VITE_API_URL` | `apps/desktop/.env` |
-| `MAIN_VITE_GOOGLE_CLIENT_ID` | `apps/desktop/.env` |
-| `VITE_API_URL` | `apps/mobile/.env` |
-| `VITE_GOOGLE_WEB_CLIENT_ID` | `apps/mobile/.env` |
+| `MAIN_VITE_API_URL` | Optional default server address for the desktop app; leave unset for self-hosted builds |
+| `VITE_API_URL` | The same for the Android app |
 
 The workflow writes these into `apps/desktop/.env`, `apps/mobile/.env` and `keystore.properties` on the runner. The runner is deleted when the job ends. Nothing is committed.
 
@@ -126,7 +123,6 @@ For a locally built release, this reports that no attestation was found. That is
 - **Keep an offline backup of `clipply-release.jks` and its passwords.** If the key is lost, installed apps will refuse every future update. Users would have to uninstall, which deletes their local vault on that device.
 - **If the key leaks, someone else can sign "updates" that Android accepts.** Once it's in GitHub secrets, anyone with write access to this repository can, in principle, write a workflow that reads it. The `release` environment's `v*` tag rule narrows this, but don't give write access to anyone you wouldn't trust with the key.
 - Never add `set -x`, `cat keystore.properties` or `env` to the workflow. GitHub masks secrets in logs, but derived values (such as decoded or transformed ones) are not masked.
-- The desktop Google client secret is embedded in the shipped app anyway. Google treats desktop OAuth secrets as non-confidential. It's stored as a secret only to keep it out of the repository.
 
 ## Cost
 

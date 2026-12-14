@@ -27,7 +27,6 @@
     "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.6.2",
     "@capacitor/splash-screen": "^8.0.2",
-    "@capgo/capacitor-social-login": "^8.7.13",
     "@clipply/api-client": "*",
     "@clipply/crypto": "*",
     "@clipply/database": "*",

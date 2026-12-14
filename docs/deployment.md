@@ -1,6 +1,6 @@
 # Deployment
 
-All services below have free tiers that need **no credit card** (Vercel Hobby, MongoDB Atlas M0, Cloudinary Free, Google OAuth). Vercel Hobby is for non-commercial use.
+All services below have free tiers that need **no credit card** (Vercel Hobby, MongoDB Atlas M0, Cloudinary Free). Vercel Hobby is for non-commercial use. To run the server on your own machine instead, see [self-hosting.md](self-hosting.md).
 
 ## 1. MongoDB Atlas
 
@@ -12,13 +12,10 @@ All services below have free tiers that need **no credit card** (Vercel Hobby, M
 
 Sign up (Free plan) → Settings → API Keys → `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`. No upload preset is needed (uploads are signed by the API).
 
-## 3. Google OAuth (Google Cloud Console → APIs & Services → Credentials)
-
-- **Desktop app** OAuth client → used by the Electron app (system browser + loopback + PKCE).
-- **Web application** OAuth client → its id is the `serverClientId` the Android app requests ID tokens for.
-- **Android** OAuth client (package `co.lazycoders.clipply` + your signing SHA-1) → lets Credential Manager issue tokens.
-
-`GOOGLE_CLIENT_IDS` = the desktop and web client ids, comma-separated (the audiences of ID tokens the API accepts).
+## 3. Accounts
+Sign-in uses one-time invite codes, no third-party login. With `apps/server/.env` pointing at the same
+database: `npm run invite -w @clipply/server -- --name "Your name"` prints a code for a new account
+(`--join "<name>"` adds a device to an existing one). See [self-hosting.md](self-hosting.md#accounts-and-devices).
 
 ## 4. Vercel
 

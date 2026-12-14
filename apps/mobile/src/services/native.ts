@@ -33,7 +33,7 @@ export interface ClipplyNativePlugin {
   recognizeText(o: { data: string }): Promise<{ text: string }>;
   writeClipboardImage(o: { data: string; mime: string }): Promise<void>;
   /** Renews the session under the lock the upload worker also takes; rejects with code `HTTP_<status>`. */
-  renewSession(o: { refreshToken: string }): Promise<{ session: { userId: string; email: string; refreshToken: string; accessToken: string; accessExpiresAt: number } }>;
+  renewSession(o: { refreshToken: string }): Promise<{ session: { userId: string; name: string; refreshToken: string; accessToken: string; accessExpiresAt: number } }>;
   /** Items captured while the WebView was not running (share sheet, text selection, tile, screenshots). */
   drainInbox(): Promise<{ entries: InboxEntry[] }>;
   inboxPart(o: { id: string; index: number }): Promise<{ data: string | null }>;

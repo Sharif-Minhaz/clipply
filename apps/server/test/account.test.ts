@@ -8,13 +8,14 @@ const fakeKeysFor = () => {
   const k = generateDeviceKeys();
   return { boxPublicKey: toB64(k.box.publicKey), signPublicKey: toB64(k.sign.publicKey) };
 };
-import { migrate } from '@clipply/database';
+import { kvRepo, migrate } from '@clipply/database';
 import { openTestDb } from '@clipply/database/testing';
 import { createLogger } from '@clipply/logger';
+import { ACCOUNT_DATA_AT_RISK } from '@clipply/shared-schemas';
 import { AccountController, ClipLibrary, type AccountDeps, type StoredSession } from '@clipply/sync-engine';
 
 import { signParams } from '../src/modules/storage/cloudinary';
-import { startHarness, type Harness } from './helpers';
+import { inviteFor, startHarness, type Harness } from './helpers';
 
 let h: Harness;
 let server: Server;
@@ -32,7 +33,7 @@ afterAll(async () => {
 });
 
 async function app(sub: string, name: string, extra: Partial<AccountDeps> = {}) {
-  let google = sub;
+  let accountName = sub;
   const db = openTestDb();
   await migrate(db);
   let ring: Keyring = createKeyring();
@@ -47,7 +48,6 @@ async function app(sub: string, name: string, extra: Partial<AccountDeps> = {}) 
     setKeyring: async (r) => void (ring = r),
     loadSession: async () => session,
     saveSession: async (s) => void (session = s),
-    googleIdToken: async () => `google:${google}:${google}@example.com`,
     uploadBlob: async (_u, f, ct) => {
       cloud.set(f.public_id!, ct);
       return { public_id: f.public_id!, version: 1, bytes: ct.length, signature: signParams({ public_id: f.public_id!, version: 1 }, 'cloud-secret') };
@@ -56,8 +56,18 @@ async function app(sub: string, name: string, extra: Partial<AccountDeps> = {}) 
     log: createLogger('acct', { sink: () => {} }),
     ...extra,
   });
-  return { account, library, ring: () => ring, session: () => session, useGoogle: (s: string) => void (google = s) };
+  // As a person would: with a code for this account (an owner's invite first, then join codes).
+  const signIn = async () => account.signIn(await inviteFor(h, accountName));
+  return { account, library, db, signIn, ring: () => ring, session: () => session, useAccount: (s: string) => void (accountName = s) };
 }
+
+/** A controller that never signs in: only its server setting and local state matter. */
+const bareDeps = (db: AccountDeps['db'], library: ClipLibrary): AccountDeps => ({
+  baseUrl: undefined, db, library, identity: { deviceId: randomUUID(), keys: generateDeviceKeys() },
+  device: { name: 'x', platform: 'ubuntu', appVersion: '0' }, getKeyring: createKeyring, setKeyring: async () => {},
+  loadSession: async () => null, saveSession: async () => {}, uploadBlob: async () => { throw new Error(); },
+  downloadBlob: async () => new Uint8Array(), log: createLogger('x', { sink: () => {} }),
+});
 
 describe('AccountController (shared by desktop and Android)', () => {
   it('renews through the platform when it has its own renewal point (Android: shared with the upload worker)', async () => {
@@ -66,7 +76,7 @@ describe('AccountController (shared by desktop and Android)', () => {
       return { ...held, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
     });
     const phone = await app('ivy', 'Phone', { renewSession });
-    await phone.account.signIn();
+    await phone.signIn();
     const signedIn = phone.session()!;
     h.clock.now = signedIn.accessExpiresAt + 1;
     await phone.library.capture({ type: 'text', text: 'after the access token expired' });
@@ -81,14 +91,14 @@ describe('AccountController (shared by desktop and Android)', () => {
   it('runs the whole user journey: sign in, vault, approve a second device, sync, revoke', async () => {
     const laptop = await app('rosa', 'Laptop');
     await laptop.library.capture({ type: 'text', text: 'note from laptop' });
-    const first = await laptop.account.signIn();
+    const first = await laptop.signIn();
     expect(first.recoveryKey).toMatch(/^([0-9A-Z]{5}-){10}[0-9A-Z]{5}$/);
     expect(laptop.account.getStatus()).toMatchObject({ signedIn: true, deviceStatus: 'authorized', vault: 'ready' });
     expect(laptop.ring().roster).toHaveLength(1);
 
     const phone = await app('rosa', 'Phone');
     await phone.library.capture({ type: 'text', text: 'note from phone' });
-    expect(await phone.account.signIn()).toEqual({});
+    expect(await phone.signIn()).toEqual({});
     expect(phone.account.getStatus()).toMatchObject({ deviceStatus: 'pending', vault: 'needs_enrollment' });
     expect(await phone.account.enrollment()).toBeNull();
 
@@ -133,9 +143,9 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('finishes setup when the app closed after approval but before "Codes match"', async () => {
     const laptop = await app('uma', 'Laptop');
-    await laptop.account.signIn();
+    await laptop.signIn();
     const phone = await app('uma', 'Phone');
-    await phone.account.signIn();
+    await phone.signIn();
     const pending = (await laptop.account.devices()).find((d) => d.status === 'pending')!;
     await laptop.account.startApproval(pending.id);
     await laptop.account.confirmApproval(pending.id);
@@ -155,11 +165,11 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('tells a connected device that another one is waiting, and clears it once approved or removed', async () => {
     const desk = await app('lin', 'Desk');
-    await desk.account.signIn();
+    await desk.signIn();
     expect(desk.account.getStatus().joinRequests ?? []).toEqual([]);
 
     const phone = await app('lin', 'Phone');
-    await phone.account.signIn();
+    await phone.signIn();
     expect(phone.account.getStatus().joinRequests ?? []).toEqual([]); // a waiting device cannot approve
     await desk.account.sync(); // what the minute probe, window focus or app resume runs
     const [request] = desk.account.getStatus().joinRequests!;
@@ -171,7 +181,7 @@ describe('AccountController (shared by desktop and Android)', () => {
     expect(desk.account.getStatus().joinRequests).toEqual([]);
 
     const tablet = await app('lin', 'Tablet');
-    await tablet.account.signIn();
+    await tablet.signIn();
     await desk.account.sync();
     const tabletId = desk.account.getStatus().joinRequests![0]!.id;
     await desk.account.revoke(tabletId);
@@ -191,9 +201,9 @@ describe('AccountController (shared by desktop and Android)', () => {
     it('a connected phone scans the new desktop: no codes to compare', async () => {
       const phone = await app('qa', 'Phone');
       await phone.library.capture({ type: 'text', text: 'from the phone' });
-      await phone.account.signIn();
+      await phone.signIn();
       const desk = await app('qa', 'Desk');
-      await desk.account.signIn();
+      await desk.signIn();
       const qr = await desk.account.pairingQr();
 
       expect(await phone.account.pairWithQr(qr)).toEqual({ name: 'Desk' });
@@ -207,10 +217,10 @@ describe('AccountController (shared by desktop and Android)', () => {
 
     it('a new phone scans the connected desktop, which approves it while showing its code', async () => {
       const desk = await app('qb', 'Desk');
-      await desk.account.signIn();
+      await desk.signIn();
       const qr = await desk.account.pairingQr();
       const phone = await app('qb', 'Phone');
-      await phone.account.signIn();
+      await phone.signIn();
 
       expect(await desk.account.checkPairing()).toBeNull(); // nobody scanned yet
       expect(await phone.account.pairWithQr(qr)).toEqual({ name: 'Desk' });
@@ -224,9 +234,9 @@ describe('AccountController (shared by desktop and Android)', () => {
 
     it('refuses keys the server substituted for the device in the QR', async () => {
       const phone = await app('qc', 'Phone');
-      await phone.account.signIn();
+      await phone.signIn();
       const desk = await app('qc', 'Desk');
-      await desk.account.signIn();
+      await desk.signIn();
       const qr = await desk.account.pairingQr();
       const deskId = qr.split(':')[2]!;
       await h.store.c.devices.updateOne({ _id: deskId }, { $set: { keys: fakeKeys() } });
@@ -236,10 +246,10 @@ describe('AccountController (shared by desktop and Android)', () => {
 
     it('ignores a proof that was not made with the QR secret', async () => {
       const desk = await app('qd', 'Desk');
-      await desk.account.signIn();
+      await desk.signIn();
       await desk.account.pairingQr();
       const phone = await app('qd', 'Phone');
-      await phone.account.signIn();
+      await phone.signIn();
       const deskId = (await phone.account.devices()).find((d) => d.name === 'Desk')!.id;
       // A malicious server (or someone who never saw the screen) names Desk as approver with a made-up proof.
       await phone.account.api.pairDevice({ approverId: deskId, proof: toB64(new Uint8Array(32).fill(7)) });
@@ -249,11 +259,11 @@ describe('AccountController (shared by desktop and Android)', () => {
 
     it('rejects a code from a device in another account', async () => {
       const mine = await app('qe', 'Mine');
-      await mine.account.signIn();
+      await mine.signIn();
       const theirs = await app('qf', 'Theirs');
-      await theirs.account.signIn();
+      await theirs.signIn();
       const stranger = await app('qf', 'Stranger');
-      await stranger.account.signIn();
+      await stranger.signIn();
       await expect(mine.account.pairWithQr(await stranger.account.pairingQr())).rejects.toThrow(/not from a device waiting/);
       await expect(mine.account.pairWithQr('hello')).rejects.toThrow(/not a Clipply pairing code/);
     });
@@ -261,9 +271,9 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('approves the exact keys the codes were compared for, even if the server swaps them afterwards', async () => {
     const desk = await app('qg', 'Desk');
-    await desk.account.signIn();
+    await desk.signIn();
     const phone = await app('qg', 'Phone');
-    await phone.account.signIn();
+    await phone.signIn();
     const p = (await desk.account.devices()).find((d) => d.status === 'pending')!;
     await desk.account.startApproval(p.id);
     await phone.account.enrollment();
@@ -276,7 +286,7 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   const joinVia = async (approver: Awaited<ReturnType<typeof app>>, sub: string, name: string) => {
     const x = await app(sub, name);
-    await x.account.signIn();
+    await x.signIn();
     const p = (await approver.account.devices()).find((d) => d.status === 'pending')!;
     await approver.account.startApproval(p.id);
     await x.account.enrollment();
@@ -287,7 +297,7 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('catches up by itself when the roster moved on by more than one step while this device was away', async () => {
     const desk = await app('ines', 'Desk');
-    await desk.account.signIn();
+    await desk.signIn();
     const phone = await joinVia(desk, 'ines', 'Phone');
     const tablet = await joinVia(phone, 'ines', 'Tablet'); // signed by Phone: Desk still trusts it
     await joinVia(tablet, 'ines', 'Laptop'); // signed by Tablet: unknown to Desk until it replays the Tablet step
@@ -301,7 +311,7 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('keeps an old device connected after a reinstalled phone recovers and removes its old entry', async () => {
     const desk = await app('jo', 'Desk');
-    const { recoveryKey } = await desk.account.signIn();
+    const { recoveryKey } = await desk.signIn();
     const oldPhone = await joinVia(desk, 'jo', 'Phone');
     const oldPhoneId = (await desk.account.devices()).find((d) => d.name === 'Phone')!.id;
     void oldPhone;
@@ -309,7 +319,7 @@ describe('AccountController (shared by desktop and Android)', () => {
     // Desk is closed. The reinstalled phone recovers (signed by the recovery key), then removes its
     // old entry (a rotation signed by the new phone, which Desk has never seen).
     const newPhone = await app('jo', 'Phone');
-    await newPhone.account.signIn();
+    await newPhone.signIn();
     await newPhone.account.recover(recoveryKey!);
     await newPhone.account.revoke(oldPhoneId);
     await newPhone.library.capture({ type: 'text', text: 'after reinstall' });
@@ -325,7 +335,7 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('re-joins with codes when the missed history is gone, and says why', async () => {
     const desk = await app('kai', 'Desk');
-    await desk.account.signIn();
+    await desk.signIn();
     const phone = await joinVia(desk, 'kai', 'Phone');
     const tablet = await joinVia(phone, 'kai', 'Tablet');
     await joinVia(tablet, 'kai', 'Laptop');
@@ -344,10 +354,10 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('a removed device signs out and back in as a new device', async () => {
     const laptop = await app('vera', 'Laptop');
-    await laptop.account.signIn();
+    await laptop.signIn();
     const phone = await app('vera', 'Phone');
     await phone.library.capture({ type: 'text', text: 'old phone note' });
-    await phone.account.signIn();
+    await phone.signIn();
     const first = (await laptop.account.devices()).find((d) => d.status === 'pending')!;
     await laptop.account.startApproval(first.id);
     await phone.account.enrollment();
@@ -359,7 +369,7 @@ describe('AccountController (shared by desktop and Android)', () => {
 
     await phone.account.signOut();
     expect(phone.library.list()).toHaveLength(0);
-    await phone.account.signIn();
+    await phone.signIn();
     expect(phone.account.getStatus()).toMatchObject({ deviceStatus: 'pending', vault: 'needs_enrollment' });
     const devices = await laptop.account.devices();
     const second = devices.find((d) => d.status === 'pending')!;
@@ -376,7 +386,7 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('sign-out wipes this device only; another account then starts clean', async () => {
     const pc = await app('sam', 'PC');
-    const { recoveryKey } = await pc.account.signIn();
+    const { recoveryKey } = await pc.signIn();
     await pc.library.capture({ type: 'text', text: 'sam secret' });
     await pc.account.sync();
     const saved = pc.session();
@@ -389,16 +399,16 @@ describe('AccountController (shared by desktop and Android)', () => {
     // The old refresh token is revoked server-side.
     await expect(pc.account.api.refresh({ refreshToken: saved!.refreshToken })).rejects.toMatchObject({ status: 401 });
 
-    // A different Google account on the same device: no device_id_taken, nothing of sam's carried over.
-    pc.useGoogle('nora');
-    await pc.account.signIn();
+    // A different account on the same device: no device_id_taken, nothing of sam's carried over.
+    pc.useAccount('nora');
+    await pc.signIn();
     await pc.account.sync();
-    expect(pc.account.getStatus()).toMatchObject({ signedIn: true, email: 'nora@example.com', vault: 'ready', sync: { pending: 0 } });
+    expect(pc.account.getStatus()).toMatchObject({ signedIn: true, accountName: 'nora', vault: 'ready', sync: { pending: 0 } });
     expect(pc.library.list()).toHaveLength(0);
 
     // Sam's synced clip is still in sam's account.
     const phone = await app('sam', 'Phone');
-    await phone.account.signIn();
+    await phone.signIn();
     await phone.account.recover(recoveryKey!);
     await phone.account.sync();
     const [only] = phone.library.list();
@@ -407,7 +417,7 @@ describe('AccountController (shared by desktop and Android)', () => {
 
   it('pauses and resumes sync per device', async () => {
     const pc = await app('tess', 'PC');
-    await pc.account.signIn();
+    await pc.signIn();
     await pc.account.setSyncPaused(true);
     expect(pc.account.getStatus().sync.state).toBe('paused');
     await pc.library.capture({ type: 'text', text: 'while paused' });
@@ -419,15 +429,70 @@ describe('AccountController (shared by desktop and Android)', () => {
     expect((await pc.account.api.pull(0)).changes).toHaveLength(1);
   });
 
-  it('stays inert when the build has no server configured', async () => {
-    const offline = new AccountController({
-      baseUrl: undefined, db: openTestDb(), library: {} as ClipLibrary, identity: { deviceId: randomUUID(), keys: generateDeviceKeys() },
-      device: { name: 'x', platform: 'ubuntu', appVersion: '0' }, getKeyring: createKeyring, setKeyring: async () => {},
-      loadSession: async () => null, saveSession: async () => {}, googleIdToken: async () => '', uploadBlob: async () => { throw new Error(); },
-      downloadBlob: async () => new Uint8Array(), log: createLogger('x', { sink: () => {} }),
-    });
+  it('stays inert until a server address is set', async () => {
+    const db = openTestDb();
+    await migrate(db);
+    const offline = new AccountController(bareDeps(db, {} as ClipLibrary));
     await offline.init();
     expect(offline.getStatus()).toMatchObject({ configured: false, signedIn: false });
-    await expect(offline.signIn()).rejects.toThrow(/not configured/);
+    await expect(offline.signIn('ABCDE-FGHJK-MNPQR-STVWX')).rejects.toThrow(/server address/);
+  });
+
+  it('lets a signed-out device choose its server, and clears what it held for the previous one', async () => {
+    const pc = await app('server-chooser', 'PC', { baseUrl: undefined });
+    await pc.account.init();
+    expect(pc.account.getStatus()).toMatchObject({ configured: false });
+    await expect(pc.account.setServerUrl('clipply')).rejects.toThrow(/full server address/);
+    await expect(pc.account.setServerUrl('http://clipply.example.com')).rejects.toThrow(/https:\/\//);
+    await expect(pc.account.setServerUrl(`${baseUrl}/?x=1`)).rejects.toThrow(/without a login/);
+    await expect(pc.account.setServerUrl(`${baseUrl}/clipply`)).rejects.toThrow(/without a path/);
+    await expect(pc.account.setServerUrl('http://127.0.0.1:9')).rejects.toThrow(/No Clipply server answered/);
+
+    await pc.account.setServerUrl(`${baseUrl}/`);
+    expect(pc.account.getStatus()).toMatchObject({ configured: true, serverUrl: baseUrl });
+    await pc.signIn();
+    await pc.library.capture({ type: 'text', text: 'synced to the first server' });
+    await pc.account.sync();
+    const other = baseUrl.replace('127.0.0.1', 'localhost');
+    await expect(pc.account.setServerUrl(other)).rejects.toThrow(/Sign out/);
+
+    // Restarted without its session (it ran out): the saved address is back, and the cursor and keys still belong to it.
+    // (The first controller shares this database in the test only; paused, its timer cannot pull the clip back.)
+    await pc.account.setSyncPaused(true);
+    const restarted = new AccountController(bareDeps(pc.db, pc.library));
+    await restarted.init();
+    expect(restarted.getServerUrl()).toBe(baseUrl);
+    expect(pc.library.list()).toHaveLength(1);
+    // Without a session that works there, the new server does not know this account: nothing goes without consent.
+    await expect(restarted.setServerUrl(other)).rejects.toThrow(ACCOUNT_DATA_AT_RISK);
+    expect(pc.library.list()).toHaveLength(1);
+    await restarted.setServerUrl(other, true);
+    expect(pc.library.list()).toHaveLength(0);
+    expect(restarted.getStatus()).toMatchObject({ configured: true, serverUrl: other, signedIn: false });
+
+    await restarted.setServerUrl(null);
+    expect(restarted.getStatus()).toMatchObject({ configured: false, serverUrl: undefined });
+  });
+
+  it('keeps everything when the stored session works at the address entered (an update dropped the default server)', async () => {
+    const pc = await app('server-keeper', 'PC', { baseUrl: undefined });
+    await pc.account.init();
+    await pc.account.setServerUrl(baseUrl);
+    await pc.signIn();
+    await pc.library.capture({ type: 'text', text: 'kept across the update' });
+    await pc.account.sync();
+    await pc.account.setSyncPaused(true);
+
+    // The updated app knows no server: no saved address, and no default in this build.
+    await kvRepo(pc.db).set('server.url', null);
+    let saved = pc.session();
+    const updated = new AccountController({ ...bareDeps(pc.db, pc.library), loadSession: async () => saved, saveSession: async (s) => void (saved = s) });
+    await updated.init();
+    expect(updated.getStatus()).toMatchObject({ configured: false, signedIn: false });
+
+    await updated.setServerUrl(baseUrl);
+    expect(updated.getStatus()).toMatchObject({ configured: true, signedIn: true, accountName: 'server-keeper' });
+    expect(pc.library.list()).toHaveLength(1);
+    expect(saved!.refreshToken).not.toBe(pc.session()!.refreshToken);
   });
 });

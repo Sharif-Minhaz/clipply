@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppVersion, BackupPanel, friendlyError, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, friendlyError, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { DesktopStatus } from '../../electron/shared/api';
 import type { Settings } from '../../electron/main/settings';
@@ -41,6 +41,8 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
       <SettingsSection title="Appearance">
         <SettingRow label="Theme"><ThemeSwitcher /></SettingRow>
       </SettingsSection>
+
+      <ServerSettings account={window.clipply.account} />
 
       <SettingsSection title="Capture" description="Copies flagged as passwords by password managers are never saved.">
         <SwitchRow label="Watch the clipboard" checked={settings.monitoring} onChange={(v) => void update({ monitoring: v })} />

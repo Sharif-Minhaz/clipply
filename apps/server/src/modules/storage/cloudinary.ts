@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import type { BlobStore } from './blobs';
+
 export interface CloudinaryConfig {
   cloudName: string;
   apiKey: string;
@@ -67,4 +69,28 @@ export async function destroy(cfg: CloudinaryConfig, publicId: string, nowSec: n
   if (!res.ok) return false;
   const json = (await res.json()) as { result?: string };
   return json.result === 'ok' || json.result === 'not found';
+}
+
+/** Cloudinary private raw assets; devices talk to Cloudinary directly, so `origin` is unused. */
+export function cloudinaryBlobs(cfg: CloudinaryConfig, now: () => number, doFetch?: typeof fetch): BlobStore {
+  return {
+    uploadFields: (key, nowSec) => uploadFields(cfg, key, nowSec),
+    verifyUpload: (r) => verifyUploadResponse(cfg, r),
+    downloadUrl: (key, nowSec) => privateDownloadUrl(cfg, key, nowSec),
+    destroy: (key) => destroy(cfg, key, Math.floor(now() / 1000), doFetch),
+    get: async (key) => {
+      const res = await (doFetch ?? fetch)(privateDownloadUrl(cfg, key, Math.floor(now() / 1000)).url, { signal: AbortSignal.timeout(120_000) });
+      if (!res.ok) throw new Error(`cloudinary download failed (${res.status})`);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    put: async (key, data) => {
+      const { uploadUrl, fields } = uploadFields(cfg, key, Math.floor(now() / 1000));
+      const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      form.append('file', new Blob([data as Uint8Array<ArrayBuffer>]), 'clip');
+      // overwrite=false: a key already there answers with the existing asset, which is the same ciphertext.
+      const res = await (doFetch ?? fetch)(uploadUrl, { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) });
+      if (!res.ok) throw new Error(`cloudinary upload failed (${res.status})`);
+    },
+  };
 }

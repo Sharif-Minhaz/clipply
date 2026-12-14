@@ -26,7 +26,6 @@ import { createTray } from './tray/tray';
 import { installUpdate } from './updater';
 import { relaunchAfterExit } from './relaunch';
 import { keyringBackend, openVault, writeVault, type VaultState } from './vault';
-import { googleSignIn } from './account/googleOAuth';
 import { downloadBlob, sessionStore, uploadBlob } from './account/transport';
 import { previewGet } from './preview';
 import { hostname } from 'node:os';
@@ -193,10 +192,6 @@ async function main(): Promise<void> {
       },
       loadSession: sessions.load,
       saveSession: sessions.save,
-      googleIdToken: () => {
-        if (!env.MAIN_VITE_GOOGLE_CLIENT_ID || !env.MAIN_VITE_GOOGLE_CLIENT_SECRET) throw new Error('Google sign-in is not configured in this build');
-        return googleSignIn({ clientId: env.MAIN_VITE_GOOGLE_CLIENT_ID, clientSecret: env.MAIN_VITE_GOOGLE_CLIENT_SECRET, openBrowser: (u) => shell.openExternal(u) });
-      },
       uploadBlob,
       downloadBlob,
       log: log.child('account'),

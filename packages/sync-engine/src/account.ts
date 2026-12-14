@@ -2,7 +2,8 @@ import { createApiClient, ApiError, type ApiClient } from '@clipply/api-client';
 import { createKeyring, rosterEntry, toB64, type Keyring } from '@clipply/crypto';
 import { kvRepo, outboxRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
-import type { DeviceOs, DevicePlatform } from '@clipply/shared-schemas';
+import type { ZodType } from 'zod';
+import { ACCOUNT_DATA_AT_RISK, InviteCode, ServerUrl, type DeviceOs, type DevicePlatform, type JoinCodeResponse } from '@clipply/shared-schemas';
 
 import type { ClipLibrary } from './library';
 import { SYNC_CURSOR, SyncEngine, type BlobDownloader, type BlobUploader } from './sync';
@@ -14,7 +15,8 @@ import {
 
 export interface StoredSession {
   userId: string;
-  email: string;
+  /** The account's name, as the server's owner chose it. */
+  name: string;
   refreshToken: string;
   accessToken: string;
   accessExpiresAt: number;
@@ -24,9 +26,11 @@ export type VaultStatus = 'none' | 'ready' | 'needs_enrollment' | 'removed';
 export type SyncState = 'off' | 'paused' | 'idle' | 'syncing' | 'offline' | 'error';
 
 export interface AccountStatus {
+  /** A server address is set (by the person, or this build's default). */
   configured: boolean;
+  serverUrl?: string | undefined;
   signedIn: boolean;
-  email?: string;
+  accountName?: string;
   deviceStatus?: 'authorized' | 'pending' | 'revoked';
   vault: VaultStatus;
   sync: { state: SyncState; lastSyncAt?: number; error?: string; pending: number };
@@ -45,7 +49,7 @@ export interface DeviceInfo {
 }
 
 export interface AccountDeps {
-  /** Undefined when this build has no server configured: account features stay off. */
+  /** This build's default server, used until the person sets one; undefined: none until they do. */
   baseUrl: string | undefined;
   fetch?: typeof fetch;
   db: SqlDb;
@@ -70,8 +74,6 @@ export interface AccountDeps {
    * already rotated: the server revokes a session whose refresh token is used twice. Fails with an ApiError.
    */
   renewSession?: (current: StoredSession) => Promise<StoredSession>;
-  /** Platform Google sign-in (desktop: browser + loopback + PKCE; Android: Credential Manager). */
-  googleIdToken: () => Promise<string>;
   uploadBlob: BlobUploader;
   downloadBlob: BlobDownloader;
   log: Logger;
@@ -79,15 +81,24 @@ export interface AccountDeps {
 }
 
 const VAULT_VERSION = 'vault.version';
+const SERVER_URL = 'server.url';
+const PROBE_TIMEOUT_MS = 10_000;
 const SYNC_PAUSED = 'sync.paused';
 const DEVICE_NAMES = 'devices.names';
 const NAMES_MAX_AGE_MS = 6 * 3_600_000;
 const ACCESS_SKEW_MS = 60_000;
 const PAIRING_TTL_MS = 10 * 60_000;
 
+/** What a person typed, checked by `schema`; its first message (written for people) becomes the error. */
+function parseTyped<T>(schema: ZodType<T>, input: string, fallback: string): T {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? fallback);
+  return parsed.data;
+}
+
 /**
  * Account, vault and sync orchestration shared by desktop and Android. Platform code supplies only
- * Google sign-in, secure storage and blob transport (AccountDeps).
+ * secure storage and blob transport (AccountDeps).
  */
 export class AccountController {
   readonly api: ApiClient;
@@ -106,13 +117,15 @@ export class AccountController {
   private paused = false;
   private readonly now: () => number;
   private identity: DeviceIdentity;
+  private serverUrl: string | undefined;
 
   constructor(private readonly d: AccountDeps) {
     this.now = d.now ?? Date.now;
     this.identity = d.identity;
-    this.status = { configured: !!d.baseUrl, signedIn: false, vault: 'none', sync: { state: 'off', pending: 0 } };
+    this.serverUrl = d.baseUrl;
+    this.status = { ...this.serverStatus(), signedIn: false, vault: 'none', sync: { state: 'off', pending: 0 } };
     this.api = createApiClient({
-      baseUrl: d.baseUrl ?? 'http://invalid.localhost',
+      baseUrl: () => this.serverUrl ?? 'http://invalid.localhost',
       ...(d.fetch ? { fetch: d.fetch } : {}),
       getAccessToken: async () => this.accessToken(),
       refreshSession: async () => this.refreshSession(),
@@ -136,11 +149,21 @@ export class AccountController {
   }
 
   async init(): Promise<void> {
-    if (!this.d.baseUrl) return;
+    const saved = await kvRepo(this.d.db).get<string | null>(SERVER_URL);
+    if (saved) {
+      this.serverUrl = saved;
+      this.update(this.serverStatus());
+    }
+    // Loaded even without a server, so a server set later in this run honours it.
     this.paused = (await kvRepo(this.d.db).get<boolean>(SYNC_PAUSED)) ?? false;
-    this.session = await this.d.loadSession();
-    if (!this.session) return;
-    this.update({ signedIn: true, email: this.session.email });
+    if (!this.serverUrl) return;
+    const session = await this.d.loadSession();
+    if (session) await this.resume(session);
+  }
+
+  private async resume(session: StoredSession): Promise<void> {
+    this.session = session;
+    this.update({ signedIn: true, accountName: session.name });
     try {
       await this.refreshState();
     } catch (error) {
@@ -165,14 +188,17 @@ export class AccountController {
     }
   }
 
-  /** Returns the recovery key when this sign-in created the account vault (show it exactly once). */
-  async signIn(): Promise<{ recoveryKey?: string }> {
-    if (!this.d.baseUrl) throw new Error('sync is not configured in this build');
-    const idToken = await this.d.googleIdToken();
+  /**
+   * Signs in with a one-time code: an invite from the server's owner, or a join code from a connected
+   * device. Returns the recovery key when this sign-in created the account vault (show it exactly once).
+   */
+  async signIn(input: string): Promise<{ recoveryKey?: string }> {
+    if (!this.serverUrl) throw new Error('Enter your server address first');
+    const code = parseTyped(InviteCode, input, 'That code is not valid');
     const register = () => {
       const { device } = this.d;
-      return this.api.signInWithGoogle({
-        idToken,
+      return this.api.signInWithInvite({
+        code,
         device: {
           id: this.identity.deviceId, name: device.name, platform: device.platform, ...(device.os ? { os: device.os } : {}),
           appVersion: device.appVersion, keys: this.publicKeys(),
@@ -185,15 +211,16 @@ export class AccountController {
     } catch (error) {
       const removed = error instanceof ApiError && error.status === 403 && error.message.endsWith('device_revoked');
       if (!removed || !this.d.newIdentity) throw error;
-      // This device was removed from the account: come back as a new device (needs approval).
+      // This device was removed from the account: come back as a new device (needs approval). The server
+      // refused before spending the code, so it still works.
       this.identity = await this.d.newIdentity();
       this.shownApprover = null;
       this.d.library.setDeviceId(this.identity.deviceId);
       auth = await register();
     }
-    this.session = { userId: auth.user.id, email: auth.user.email, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
+    this.session = { userId: auth.user.id, name: auth.user.name, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
     await this.d.saveSession(this.session);
-    this.update({ signedIn: true, email: auth.user.email, deviceStatus: auth.device.status });
+    this.update({ signedIn: true, accountName: auth.user.name, deviceStatus: auth.device.status });
     return this.refreshState();
   }
 
@@ -220,8 +247,77 @@ export class AccountController {
     this.shownApprover = null;
     this.pairings = [];
     this.approving.clear();
-    this.status = { configured: this.status.configured, signedIn: false, vault: 'none', sync: { state: 'off', pending: 0 } };
+    this.status = { ...this.serverStatus(), signedIn: false, vault: 'none', sync: { state: 'off', pending: 0 } };
     this.emit();
+  }
+
+  /** A one-time code (15 minutes) for a new device to sign in to this account; it then waits for approval as usual. */
+  async joinCode(): Promise<JoinCodeResponse> {
+    return this.api.joinCode();
+  }
+
+  /** The server in use: the person's choice, else this build's default. */
+  getServerUrl(): string | undefined {
+    return this.serverUrl;
+  }
+
+  /**
+   * Chooses the sync server while signed out; null goes back to this build's default. Checks that a
+   * Clipply server answers there first. When this device holds an account's state (cursor, keys,
+   * history) and its stored session works at the new address, that is the account's server: everything
+   * is kept and the device carries on signed in. Otherwise that state means nothing to the new server
+   * and is cleared like a sign-out, but only with `discardAccountData`; without it this fails with
+   * ACCOUNT_DATA_AT_RISK, so the person is asked first. Other errors carry a message for people.
+   */
+  async setServerUrl(input: string | null, discardAccountData = false): Promise<void> {
+    if (this.session) throw new Error('Sign out before changing the server');
+    const next = input === null ? this.d.baseUrl : parseTyped(ServerUrl, input, 'That server address is not valid');
+    if (next === this.serverUrl) return;
+    if (next) await this.checkServer(next);
+    const kv = kvRepo(this.d.db);
+    const holdsAccount = ((await kv.get<number>(VAULT_VERSION)) ?? 0) > 0 || ((await kv.get<number>(SYNC_CURSOR)) ?? 0) > 0;
+    const resumed = holdsAccount && next ? await this.sessionAt(next) : null;
+    if (holdsAccount && next && !resumed) {
+      if (!discardAccountData) throw new Error(ACCOUNT_DATA_AT_RISK);
+      await this.signOut();
+    }
+    await kv.set(SERVER_URL, input === null ? null : next);
+    this.serverUrl = next;
+    this.update(this.serverStatus());
+    if (resumed) {
+      await this.d.saveSession(resumed);
+      await this.resume(resumed);
+    }
+  }
+
+  /** The stored session, renewed at `url`, when it is valid there (so `url` serves this device's account); else null. */
+  private async sessionAt(url: string): Promise<StoredSession | null> {
+    const stored = await this.d.loadSession();
+    if (!stored) return null;
+    try {
+      const auth = await this.apiAt(url).refresh({ refreshToken: stored.refreshToken });
+      if (auth.user.id !== stored.userId) return null;
+      return { userId: stored.userId, name: auth.user.name, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
+    } catch {
+      return null;
+    }
+  }
+
+  /** A client for an address that is not (yet) the chosen server. */
+  private apiAt(url: string): ApiClient {
+    return createApiClient({ baseUrl: url, getAccessToken: async () => null, ...(this.d.fetch ? { fetch: this.d.fetch } : {}) });
+  }
+
+  private async checkServer(url: string): Promise<void> {
+    const doFetch = this.d.fetch ?? globalThis.fetch.bind(globalThis);
+    const ok = await doFetch(`${url}/v1/health`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+      .then(async (r) => r.ok && ((await r.json()) as { ok?: unknown }).ok === true)
+      .catch(() => false);
+    if (!ok) throw new Error(`No Clipply server answered at ${url}`);
+  }
+
+  private serverStatus(): Pick<AccountStatus, 'configured' | 'serverUrl'> {
+    return { configured: !!this.serverUrl, serverUrl: this.serverUrl };
   }
 
   /** Works out where this device stands and creates the account vault if it is the first device. */

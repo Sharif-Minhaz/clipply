@@ -1,0 +1,53 @@
+# Self-hosted Clipply: API + MongoDB + Caddy (HTTPS). Configured once in deploy/.env. Setup: docs/self-hosting.md.
+# Only Caddy publishes ports. MongoDB sits on an internal network with no route in or out.
+name: clipply
+
+services:
+  mongo:
+    image: mongo:8.0
+    # Transactions (every sync write) need a replica set; one node is enough.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    restart: unless-stopped
+    volumes: [mongo:/data/db]
+    networks: [backend]
+    healthcheck:
+      # Starts the replica set on first boot; afterwards only checks it.
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }"]
+      interval: 10s
+      timeout: 10s
+      start_period: 30s
+      retries: 10
+
+  api:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # The bundled MongoDB, unless deploy/.env names another one (e.g. Atlas).
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/?replicaSet=rs0}
+    volumes: [blobs:/data/blobs]
+    # backend: MongoDB. web: Caddy, plus outbound to Cloudinary when STORAGE=cloudinary.
+    networks: [backend, web]
+    depends_on:
+      mongo: { condition: service_healthy }
+
+  caddy:
+    # caddy:2 with deploy/Caddyfile copied in (Caddy.Dockerfile); rebuild after editing the Caddyfile.
+    build: { context: .., dockerfile: deploy/Caddy.Dockerfile }
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      CLIPPLY_DOMAIN: ${CLIPPLY_DOMAIN:?set CLIPPLY_DOMAIN in deploy/.env}
+    volumes: [caddy_data:/data, caddy_config:/config]
+    networks: [web]
+    depends_on: [api]
+
+networks:
+  backend: { internal: true }
+  web: {}
+
+volumes:
+  mongo: {}
+  blobs: {}
+  caddy_data: {}
+  caddy_config: {}

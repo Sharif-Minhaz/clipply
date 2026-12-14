@@ -1,0 +1,11 @@
+# HTTPS for the API with an automatic Let's Encrypt certificate for $CLIPPLY_DOMAIN.
+{$CLIPPLY_DOMAIN} {
+	# A sync push is at most 4 MB; a blob upload 10 MiB plus form framing.
+	request_body {
+		max_size 11MiB
+	}
+	reverse_proxy api:8787 {
+		# The API rate-limits by X-Real-IP: set it from the connection so a client cannot choose it.
+		header_up X-Real-IP {remote_host}
+	}
+}

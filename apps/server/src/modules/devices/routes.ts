@@ -1,16 +1,24 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { RenameDeviceRequest } from '@clipply/shared-schemas';
+import { RenameDeviceRequest, type JoinCodeResponse } from '@clipply/shared-schemas';
 
 import type { Store } from '../../db';
 import { HttpError, parse } from '../../errors';
-import { requireAuth } from '../../middleware/auth';
+import { requireAuth, requireAuthorizedDevice } from '../../middleware/auth';
+import { createInvite, JOIN_CODE_TTL_MS } from '../auth/invites';
 import { toDevice } from '../auth/routes';
 
 const DeviceId = z.uuid();
 
 export function deviceRoutes(store: Store, now: () => number): Router {
   const r = Router();
+
+  /** A one-time code for a new device to sign in to this account with; it still needs approval to read anything. */
+  r.post('/join-code', requireAuthorizedDevice, async (req, res) => {
+    const { userId } = requireAuth(req);
+    const out: JoinCodeResponse = await createInvite(store, { kind: 'device', userId }, JOIN_CODE_TTL_MS, now());
+    res.json(out);
+  });
 
   r.get('/', async (req, res) => {
     const { userId, deviceId } = requireAuth(req);

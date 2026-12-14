@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
 import { DevicesPanel, JoinRequestBanner, PendingApprovalsBadge, usePendingApprovals, type AccountClient } from './account';
+import { FirstRunServerPrompt, ServerSettings } from './server';
 
 afterEach(cleanup);
 
@@ -20,10 +21,11 @@ function fake(initial: Partial<AccountStatus>, devices: DeviceInfo[] = []) {
     status: async () => status,
     onStatus: (cb) => (listeners.add(cb), () => listeners.delete(cb)),
     signIn: vi.fn(async () => {
-      set({ signedIn: true, email: 'me@example.com', vault: 'ready', deviceStatus: 'authorized' });
+      set({ signedIn: true, accountName: 'Sharif', vault: 'ready', deviceStatus: 'authorized' });
       return { recoveryKey: KEY };
     }),
     signOut: vi.fn(async () => set({ signedIn: false })),
+    joinCode: vi.fn(async () => ({ code: 'ABCDE-FGHJK-MNPQR-STVWX', expiresAt: Date.now() + 900_000 })),
     syncNow: vi.fn(async () => {}),
     enrollment: vi.fn(async () => ({ approverName: 'Laptop', code: '1234 5678 9012' })),
     acceptEnrollment: vi.fn(async () => set({ vault: 'ready', deviceStatus: 'authorized' })),
@@ -36,6 +38,7 @@ function fake(initial: Partial<AccountStatus>, devices: DeviceInfo[] = []) {
     revoke: vi.fn(async () => ({})),
     replaceRecoveryKey: vi.fn(async () => ({ recoveryKey: 'NEWKY-NEWKY' })),
     setSyncPaused: vi.fn(async () => {}),
+    setServerUrl: vi.fn(async (url: string | null) => set({ configured: url !== null, serverUrl: url ?? undefined })),
     rename: vi.fn(async () => {}),
     pairingQr: vi.fn(async () => 'clipply-pair:1:test'),
     checkPairing: vi.fn(async (): Promise<{ name: string } | null> => null),
@@ -47,7 +50,7 @@ const dev = (p: Partial<DeviceInfo>): DeviceInfo => ({ id: 'd', name: 'Phone', p
 
 describe('DevicesPanel', () => {
   it('hides removed devices from the list', async () => {
-    const client = fake({ signedIn: true, email: 'me@example.com', vault: 'ready', deviceStatus: 'authorized' }, [
+    const client = fake({ signedIn: true, accountName: 'Sharif', vault: 'ready', deviceStatus: 'authorized' }, [
       dev({ id: 'a', name: 'Laptop', platform: 'ubuntu', isThisDevice: true }),
       dev({ id: 'b', name: 'Old phone', status: 'revoked' }),
     ]);
@@ -61,11 +64,13 @@ describe('DevicesPanel', () => {
     const user = userEvent.setup();
     const client = fake({});
     const ok = client.signIn as ReturnType<typeof vi.fn>;
-    ok.mockRejectedValueOnce(new Error('POST /v1/auth/google → 409: device_id_taken'));
+    ok.mockRejectedValueOnce(new Error('POST /v1/auth/invite → 409: device_id_taken'));
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<DevicesPanel account={client} />);
-    await user.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+    await user.type(await screen.findByLabelText('Invite or join code'), 'abcde-fghjk-mnpqr-stvwx');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(ok).toHaveBeenCalledTimes(2));
+    expect(ok).toHaveBeenCalledWith('abcde-fghjk-mnpqr-stvwx');
     expect(confirm).toHaveBeenCalledOnce();
     expect(client.signOut).toHaveBeenCalledOnce();
     confirm.mockRestore();
@@ -75,7 +80,8 @@ describe('DevicesPanel', () => {
     const user = userEvent.setup();
     const client = fake({});
     render(<DevicesPanel account={client} />);
-    await user.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+    await user.type(await screen.findByLabelText('Invite or join code'), 'abcde-fghjk-mnpqr-stvwx');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
     const dialog = await screen.findByRole('dialog', { name: 'Your recovery key' });
     expect(within(dialog).getByText(KEY)).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: /copy/i })).toBeNull();
@@ -90,7 +96,7 @@ describe('DevicesPanel', () => {
 
   it('approves a pending device only after showing the code', async () => {
     const user = userEvent.setup();
-    const client = fake({ signedIn: true, email: 'me@example.com', vault: 'ready', deviceStatus: 'authorized' }, [
+    const client = fake({ signedIn: true, accountName: 'Sharif', vault: 'ready', deviceStatus: 'authorized' }, [
       dev({ id: 'me', name: 'Laptop', platform: 'ubuntu', isThisDevice: true }),
       dev({ id: 'new', name: 'Phone', status: 'pending' }),
     ]);
@@ -105,16 +111,76 @@ describe('DevicesPanel', () => {
 
   it('shows the enrollment code on a pending device and accepts on confirmation', async () => {
     const user = userEvent.setup();
-    const client = fake({ signedIn: true, email: 'me@example.com', vault: 'needs_enrollment', deviceStatus: 'pending' });
+    const client = fake({ signedIn: true, accountName: 'Sharif', vault: 'needs_enrollment', deviceStatus: 'pending' });
     render(<DevicesPanel account={client} />);
     expect(await screen.findByLabelText('Code 1234 5678 9012')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Codes match/ }));
     await waitFor(() => expect(client.acceptEnrollment).toHaveBeenCalled());
   });
 
-  it('explains when sync is not configured', async () => {
-    render(<DevicesPanel account={fake({ configured: false })} />);
-    expect(await screen.findByText(/Sync is not configured/)).toBeTruthy();
+  it('connects a server from the Devices screen', async () => {
+    const account = fake({ configured: false });
+    render(<DevicesPanel account={account} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Connect a server' }));
+    await user.type(screen.getByLabelText('Server address'), ' https://clipply.example.com ');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(account.setServerUrl).toHaveBeenCalledWith('https://clipply.example.com'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('add a device', () => {
+  it('shows a one-time join code for the new device to sign in with', async () => {
+    const user = userEvent.setup();
+    const client = fake({ signedIn: true, accountName: 'Sharif', vault: 'ready', deviceStatus: 'authorized' });
+    render(<DevicesPanel account={client} />);
+    await user.click(await screen.findByRole('button', { name: /Show a join code/ }));
+    expect(await screen.findByLabelText('Code ABCDE-FGHJK-MNPQR-STVWX')).toBeTruthy();
+    expect(screen.getByText('Sharif')).toBeTruthy();
+  });
+});
+
+describe('server settings', () => {
+  it('asks before a server change removes this device\'s history, and only then allows it', async () => {
+    const account = fake({ configured: true, serverUrl: 'https://old.example.com' });
+    vi.mocked(account.setServerUrl).mockRejectedValueOnce(new Error("Error invoking remote method 'account:set-server-url': Error: account_data_at_risk"));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<ServerSettings account={account} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Configure' }));
+    const field = await screen.findByLabelText('Server address');
+    await user.clear(field);
+    await user.type(field, 'https://new.example.com');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(account.setServerUrl).toHaveBeenLastCalledWith('https://new.example.com', true));
+    expect(account.setServerUrl).toHaveBeenNthCalledWith(1, 'https://new.example.com');
+    expect(confirm).toHaveBeenCalledOnce();
+    confirm.mockRestore();
+  });
+
+  afterEach(() => localStorage.clear());
+
+  it('opens the server dialog once on first start, and not again after it was closed', async () => {
+    const account = fake({ configured: false });
+    const { unmount } = render(<FirstRunServerPrompt account={account} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    unmount();
+    render(<FirstRunServerPrompt account={account} />);
+    await waitFor(() => expect(account.setServerUrl).not.toHaveBeenCalled());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps one Settings entry, and the address is locked while signed in', async () => {
+    const account = fake({ configured: true, signedIn: true, serverUrl: 'https://clipply.example.com' });
+    render(<ServerSettings account={account} />);
+    expect(await screen.findByText('https://clipply.example.com')).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Configure' }));
+    expect((await screen.findByLabelText('Server address') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/Sign out on the Devices screen/)).toBeTruthy();
   });
 });
 
@@ -173,7 +239,7 @@ describe('QR pairing', () => {
 
   it('lets a connected device show its QR and reports the device that scanned it', async () => {
     const user = userEvent.setup();
-    const client = fake({ signedIn: true, email: 'me@example.com', vault: 'ready', deviceStatus: 'authorized' });
+    const client = fake({ signedIn: true, accountName: 'Sharif', vault: 'ready', deviceStatus: 'authorized' });
     (client.checkPairing as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null).mockResolvedValue({ name: 'Pixel 8' });
     render(<DevicesPanel account={client} />);
     await user.click(await screen.findByRole('button', { name: /Show this device’s QR code/ }));
@@ -183,7 +249,7 @@ describe('QR pairing', () => {
   });
 
   it('offers scanning only where a camera scanner exists', async () => {
-    const client = fake({ signedIn: true, email: 'me@example.com', vault: 'ready', deviceStatus: 'authorized' });
+    const client = fake({ signedIn: true, accountName: 'Sharif', vault: 'ready', deviceStatus: 'authorized' });
     render(<DevicesPanel account={client} />);
     await screen.findByRole('button', { name: /Show this device’s QR code/ });
     expect(screen.queryByRole('button', { name: /Scan its QR code/ })).toBeNull();

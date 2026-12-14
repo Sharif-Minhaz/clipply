@@ -6,6 +6,8 @@ export * from './components';
 export * from './viewer';
 export { IMAGE_FORMATS, type ImageType } from './imageTools';
 export * from './account';
+export { useAccountStatus } from './accountStatus';
+export { FirstRunServerPrompt, ServerDialog, ServerSettings } from './server';
 export * from './errors';
 export * from './storage';
 export * from './similar';

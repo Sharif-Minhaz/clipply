@@ -1,15 +1,17 @@
 import { randomBytes } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { ConfirmUploadRequest, MAX_CHUNKS, UploadSignatureRequest, type DownloadUrlResponse, type UploadSignatureResponse } from '@clipply/shared-schemas';
 
 import type { Store } from '../../db';
 import { HttpError, parse } from '../../errors';
 import { requireAuth } from '../../middleware/auth';
-import { privateDownloadUrl, uploadFields, verifyUploadResponse, type CloudinaryConfig } from './cloudinary';
+import type { BlobStore } from './blobs';
 
-export function storageRoutes(store: Store, cfg: CloudinaryConfig, now: () => number): Router {
+export function storageRoutes(store: Store, blobs: BlobStore, now: () => number): Router {
   const r = Router();
+  /** The origin this device reached us on (behind a proxy: its X-Forwarded-Proto/Host, see `trust proxy`). */
+  const origin = (req: Request): string => `${req.protocol}://${req.host}`;
 
   r.post('/upload-signature', async (req, res) => {
     const { userId } = requireAuth(req);
@@ -19,14 +21,14 @@ export function storageRoutes(store: Store, cfg: CloudinaryConfig, now: () => nu
     const key = `clipply/${userId}/${itemId}/${randomBytes(9).toString('base64url')}`;
     const t = new Date(now());
     await store.c.objects.insertOne({ _id: key, userId, itemId, size, status: 'pending', createdAt: t, updatedAt: t });
-    const out: UploadSignatureResponse = { key, ...uploadFields(cfg, key, Math.floor(now() / 1000)) };
+    const out: UploadSignatureResponse = { key, ...blobs.uploadFields(key, Math.floor(now() / 1000), origin(req)) };
     res.json(out);
   });
 
   r.post('/confirm', async (req, res) => {
     const { userId } = requireAuth(req);
     const { key, upload } = parse(ConfirmUploadRequest, req.body);
-    if (upload.public_id !== key || !verifyUploadResponse(cfg, upload)) throw new HttpError(400, 'invalid_upload_signature');
+    if (upload.public_id !== key || !blobs.verifyUpload(upload)) throw new HttpError(400, 'invalid_upload_signature');
     const updated = await store.c.objects.updateOne(
       { _id: key, userId, status: { $in: ['pending', 'uploaded'] } },
       { $set: { status: 'uploaded', size: upload.bytes, updatedAt: new Date(now()) } },
@@ -43,7 +45,7 @@ export function storageRoutes(store: Store, cfg: CloudinaryConfig, now: () => nu
     const item = doc && !doc.deleted ? doc.item : null;
     const key = chunk === undefined ? item?.blob?.key : item?.chunks?.[chunk]?.key;
     if (!key) throw new HttpError(404, 'blob_not_found');
-    const out: DownloadUrlResponse = privateDownloadUrl(cfg, key, Math.floor(now() / 1000));
+    const out: DownloadUrlResponse = blobs.downloadUrl(key, Math.floor(now() / 1000), origin(req));
     res.json(out);
   });
 

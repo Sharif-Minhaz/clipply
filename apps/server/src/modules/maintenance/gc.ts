@@ -28,8 +28,8 @@ export interface GcOptions {
 }
 
 /**
- * Cleanup run by the daily Vercel cron: releases orphaned uploads, destroys released and abandoned
- * blobs on Cloudinary, and purges old tombstones while raising each user's purgeFloor so stale
+ * Cleanup run daily (Vercel cron, or a timer in the self-hosted server): releases orphaned uploads, destroys released and abandoned
+ * blobs in blob storage, and purges old tombstones while raising each user's purgeFloor so stale
  * cursors resync instead of missing a delete. Works in batches until done or out of time budget;
  * whatever is left is picked up by the next run.
  */

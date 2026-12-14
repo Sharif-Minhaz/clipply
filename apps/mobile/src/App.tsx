@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { ClipboardPaste, Clipboard, Images, Laptop, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, ClipList, ClipplyProvider, DevicesPanel, friendlyError, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PageBackdrop, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { AddClip, ClipList, ClipplyProvider, DevicesPanel, FirstRunServerPrompt, friendlyError, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PageBackdrop, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -62,6 +62,7 @@ function Shell({ rt }: { rt: Runtime }) {
       </main>
       {/* Bottom centre above the tab bar, level with the + button; under the + menu's dimmed backdrop (z-20). */}
       <ScrollToTop target={mainRef} className="absolute bottom-[calc(var(--tabbar)+1.25rem)] left-1/2 z-10 -translate-x-1/2" />
+      <FirstRunServerPrompt account={rt.account} />
       <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[calc(var(--tabbar)+1rem)] bg-linear-to-t from-surface from-25% to-transparent" />
       <nav aria-label="Main" className="absolute inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-10 grid grid-cols-5 rounded-3xl bg-raised p-1.5 text-muted shadow-float ring-1 ring-line/60">
         {TABS.map(({ tab: t, label, icon: Icon }) => (

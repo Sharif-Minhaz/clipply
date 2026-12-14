@@ -5,13 +5,18 @@ import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
 import { buttonClass, SettingsSection } from './settings';
 import { formatRelative } from './time';
+import { useAccountStatus } from './accountStatus';
+import { ServerDialog } from './server';
 import { errorText, friendlyError } from './errors';
 
 /** Platform bridge for account, vault and device management (desktop: IPC; Android: in-WebView). */
 export interface AccountClient {
   status(): Promise<AccountStatus>;
   onStatus(cb: () => void): () => void;
-  signIn(): Promise<{ recoveryKey?: string }>;
+  /** With a one-time code: the owner's invite (creates the account) or a connected device's join code. */
+  signIn(code: string): Promise<{ recoveryKey?: string }>;
+  /** A connected device's one-time code for a new device to sign in with (15 minutes). */
+  joinCode(): Promise<{ code: string; expiresAt: number }>;
   signOut(): Promise<void>;
   syncNow(): Promise<void>;
   /** `approved`: the server already authorized this device; only the codes are left to compare. */
@@ -38,20 +43,16 @@ export interface AccountClient {
   rename(deviceId: string, name: string): Promise<void>;
   replaceRecoveryKey(): Promise<{ recoveryKey: string }>;
   setSyncPaused(paused: boolean): Promise<void>;
+  /**
+   * Signed out only; null goes back to this build's default. Rejects with ACCOUNT_DATA_AT_RISK when the
+   * change would delete this device's history and keys (ask, then retry with `discardAccountData`),
+   * otherwise with a message for people.
+   */
+  setServerUrl(url: string | null, discardAccountData?: boolean): Promise<void>;
 }
 
 /** Plain-language error for people; raw server codes stay out of the UI (errors.ts). */
 const message = friendlyError;
-
-function useAccountStatus(account: AccountClient): AccountStatus | null {
-  const [status, setStatus] = useState<AccountStatus | null>(null);
-  useEffect(() => {
-    const load = (): void => void account.status().then(setStatus);
-    load();
-    return account.onStatus(load);
-  }, [account]);
-  return status;
-}
 
 /** Names for "from <device>" labels; follows renames and devices that join. */
 export function useDeviceNames(account: AccountClient): Record<string, string> {
@@ -116,8 +117,9 @@ function Button(props: { onClick: () => void; children: ReactNode; tone?: 'prima
 }
 
 /** The 12-digit enrollment code, large and grouped for comparison across two screens. */
-function Code({ code }: { code: string }) {
-  return <p aria-label={`Code ${code}`} className="text-center font-mono text-2xl tracking-[0.2em] text-accent">{code}</p>;
+function Code({ code, long }: { code: string; long?: boolean }) {
+  const size = long ? 'text-lg tracking-wider break-all' : 'text-2xl tracking-[0.2em]';
+  return <p aria-label={`Code ${code}`} className={`text-center font-mono text-accent ${size}`}>{code}</p>;
 }
 
 /** Shown once after the vault is created. No copy button: copying would put the key into clipboard history. */
@@ -427,6 +429,7 @@ function PairingQr({ account }: { account: AccountClient }) {
 /** On a connected device: let a new one join by scanning its QR, or by showing ours for it to scan. */
 function AddDevice({ account, onAdded }: { account: AccountClient; onAdded: () => void }) {
   const [showing, setShowing] = useState(false);
+  const [joinCode, setJoinCode] = useState<{ code: string; expiresAt: number } | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -458,7 +461,24 @@ function AddDevice({ account, onAdded }: { account: AccountClient; onAdded: () =
   };
 
   return (
-    <SettingsSection title="Add a device" description="Sign in on the new device with the same Google account first.">
+    <SettingsSection title="Add a device" description="On the new device, sign in with a join code from here. Then connect it with its QR code, or approve it in the list above.">
+      <ActionRow
+        icon={KeyRound}
+        label={joinCode ? 'Hide the join code' : 'Show a join code'}
+        hint="One-time code for the new device's sign-in screen"
+        pressed={!!joinCode}
+        onClick={() => {
+          setError(null);
+          if (joinCode) return setJoinCode(null);
+          account.joinCode().then(setJoinCode, (e: unknown) => setError(message(e)));
+        }}
+      />
+      {joinCode && (
+        <div className="space-y-2 bg-surface/60 py-5!">
+          <Code code={joinCode.code} long />
+          <p className="text-center text-xs text-muted">Works once, until {new Date(joinCode.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.</p>
+        </div>
+      )}
       {account.scanPairing && <ActionRow icon={ScanLine} label="Scan its QR code" hint="Point the camera at the code the new device shows" onClick={scan} />}
       <ActionRow
         icon={QrCode}
@@ -523,13 +543,13 @@ const DOT: Record<AccountStatus['sync']['state'], string> = {
 function AccountHeader({ status, account, onError }: { status: AccountStatus; account: AccountClient; onError: (m: string) => void }) {
   const ready = status.vault === 'ready';
   const paused = status.sync.state === 'paused';
-  const email = status.email ?? '';
+  const name = status.accountName ?? '';
   return (
     <section className="rounded-2xl border border-line bg-raised p-4 sm:p-5">
       <div className="flex items-center gap-3.5">
-        <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-strip text-lg font-bold text-white uppercase">{email.charAt(0) || '?'}</span>
+        <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-strip text-lg font-bold text-white uppercase">{name.charAt(0) || '?'}</span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-semibold text-ink" title={email}>{email}</p>
+          <p className="truncate text-base font-semibold text-ink" title={name}>{name}</p>
           <p className={`mt-0.5 flex items-center gap-2 text-sm ${status.sync.state === 'error' ? 'text-danger' : 'text-muted'}`}>
             {ready && <span aria-hidden className={`size-2 shrink-0 rounded-full ${DOT[status.sync.state]}`} />}
             <span className="min-w-0">
@@ -558,6 +578,8 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
   const [recoveryKey, setRecoveryKey] = useState<{ key: string; replaced: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [serverOpen, setServerOpen] = useState(false);
+  const [code, setCode] = useState('');
 
   const ready = status?.vault === 'ready';
   const loadDevices = useCallback(() => {
@@ -570,7 +592,13 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
 
   if (!status) return <div aria-busy="true" className="h-28 animate-pulse rounded-2xl bg-raised" />;
   if (!status.configured) {
-    return <Card><p className="flex items-center gap-2 text-sm text-muted"><CloudOff aria-hidden className="size-4" /> Sync is not configured in this build. History stays on this device.</p></Card>;
+    return (
+      <Card>
+        <p className="flex items-center gap-2 text-sm text-muted"><CloudOff aria-hidden className="size-4" /> Sync is off. History stays on this device until you connect your server.</p>
+        <div className="*:w-full sm:*:w-auto"><Button tone="primary" onClick={() => setServerOpen(true)}>Connect a server</Button></div>
+        {serverOpen && <ServerDialog account={account} onClose={() => setServerOpen(false)} />}
+      </Card>
+    );
   }
 
   const signIn = (): void => {
@@ -578,7 +606,7 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
     setError(null);
     const attempt = async (): Promise<void> => {
       try {
-        const r = await account.signIn();
+        const r = await account.signIn(code);
         if (r.recoveryKey) setRecoveryKey({ key: r.recoveryKey, replaced: false });
       } catch (e) {
         // This device still belongs to another account (signed out by an older version, which kept its history).
@@ -604,15 +632,24 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
           <div className="space-y-1.5">
             <h2 className="text-lg font-bold text-ink">Sync your clipboard across devices</h2>
             <p className="text-sm text-muted">
-              Sign in with Google to connect your devices. Your clipboard is end-to-end encrypted: Google and the Clipply server only ever see ciphertext.
+              Enter the invite code from your server&apos;s owner. For another device of your account, show a join code on a connected device (Devices, Add a device). Your clipboard is end-to-end encrypted: the server only ever sees ciphertext.
             </p>
             {/* Why sync stopped, when it did by itself (the session ran out); history on this device is kept. */}
             {status.sync.error && <p role="status" className="text-sm font-semibold text-danger">{status.sync.error} Your clips on this device are kept.</p>}
           </div>
           {status.sync.error && <p className="text-sm text-danger">{friendlyError(status.sync.error)}</p>}
-          <div className="*:w-full sm:*:w-auto">
-            <Button tone="primary" disabled={busy} onClick={signIn}>{busy ? 'Waiting for browser…' : 'Sign in with Google'}</Button>
+          <div className="flex flex-wrap gap-2">
+            <input
+              aria-label="Invite or join code" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} placeholder="ABCDE-FGHJK-MNPQR-STVWX"
+              value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && code.trim() && !busy && signIn()}
+              className="min-w-0 flex-1 basis-56 rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-sm uppercase"
+            />
+            <Button tone="primary" disabled={busy || !code.trim()} onClick={signIn}>{busy ? 'Signing in…' : 'Sign in'}</Button>
           </div>
+          <p className="text-xs text-muted">
+            Server: {status.serverUrl} · <button type="button" className="underline hover:text-ink" onClick={() => setServerOpen(true)}>Change</button>
+          </p>
+          {serverOpen && <ServerDialog account={account} onClose={() => setServerOpen(false)} />}
         </Card>
       ) : (
         <AccountHeader status={status} account={account} onError={setError} />

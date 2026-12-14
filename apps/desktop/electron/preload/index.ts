@@ -61,7 +61,8 @@ const api: DesktopApi = {
   account: {
     status: () => ipcRenderer.invoke(CH.accountStatus),
     onStatus: on(CH.accountChanged),
-    signIn: () => ipcRenderer.invoke(CH.signIn),
+    signIn: (code) => ipcRenderer.invoke(CH.signIn, code),
+    joinCode: () => ipcRenderer.invoke(CH.joinCode),
     signOut: () => ipcRenderer.invoke(CH.signOut),
     syncNow: () => ipcRenderer.invoke(CH.syncNow),
     enrollment: () => ipcRenderer.invoke(CH.enrollment),
@@ -78,6 +79,7 @@ const api: DesktopApi = {
     rename: (id, name) => ipcRenderer.invoke(CH.rename, id, name),
     replaceRecoveryKey: () => ipcRenderer.invoke(CH.replaceRecoveryKey),
     setSyncPaused: (paused) => ipcRenderer.invoke(CH.setSyncPaused, paused),
+    setServerUrl: (url, discardAccountData) => ipcRenderer.invoke(CH.setServerUrl, url, discardAccountData === true),
   },
 };
 

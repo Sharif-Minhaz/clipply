@@ -32,7 +32,7 @@ export const downloadBlob: BlobDownloader = async (url) => {
 };
 
 const Session = z.object({
-  userId: z.string(), email: z.string(), refreshToken: z.string(), accessToken: z.string(), accessExpiresAt: z.number(),
+  userId: z.string(), name: z.string(), refreshToken: z.string(), accessToken: z.string(), accessExpiresAt: z.number(),
 });
 
 /** The account session, sealed by the OS keyring like the vault (refresh tokens are credentials). */

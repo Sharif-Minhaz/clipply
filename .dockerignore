@@ -1,0 +1,15 @@
+# Build context for deploy/Dockerfile: sources and lockfile only, never secrets or build output.
+.git
+**/node_modules
+**/dist
+**/out
+**/.local
+**/.vercel
+**/.env
+**/.env.*
+!**/.env.example
+.env.release
+release
+fastlane
+apps/mobile/android
+apps/desktop/release

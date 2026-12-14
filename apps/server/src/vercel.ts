@@ -1,11 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { MongoClient } from 'mongodb';
 import { createLogger } from '@clipply/logger';
 
-import { createApp } from './app';
-import { loadConfig } from './config';
-import { createStore, ensureIndexes } from './db';
-import { googleVerifier } from './modules/auth/google';
+import type { createApp } from './app';
+import { start } from './boot';
 
 const log = createLogger('api');
 
@@ -15,14 +12,7 @@ const log = createLogger('api');
  */
 let ready: Promise<ReturnType<typeof createApp>> | null = null;
 
-async function init(): Promise<ReturnType<typeof createApp>> {
-  const config = loadConfig();
-  const client = new MongoClient(config.MONGODB_URI, { maxPoolSize: 5, serverSelectionTimeoutMS: 8000, appName: 'clipply-api' });
-  await client.connect();
-  const store = createStore(client, client.db(config.MONGODB_DB));
-  await ensureIndexes(store.c);
-  return createApp({ config, store, verifyGoogle: googleVerifier(config.GOOGLE_CLIENT_IDS), log });
-}
+const init = (): Promise<ReturnType<typeof createApp>> => start(log, 5);
 
 /**
  * The Build Output route rewrites `/v1/<rest>` to this function as `?__path=<rest>`. Whether or

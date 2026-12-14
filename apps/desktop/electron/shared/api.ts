@@ -39,6 +39,7 @@ export const CH = {
   accountStatus: 'account:status',
   accountChanged: 'account:changed',
   signIn: 'account:sign-in',
+  joinCode: 'account:join-code',
   signOut: 'account:sign-out',
   syncNow: 'account:sync-now',
   enrollment: 'account:enrollment',
@@ -55,6 +56,7 @@ export const CH = {
   rename: 'devices:rename',
   replaceRecoveryKey: 'account:replace-recovery-key',
   setSyncPaused: 'account:set-sync-paused',
+  setServerUrl: 'account:set-server-url',
   updateState: 'update:state',
   updateCheck: 'update:check',
   updateOpen: 'update:open',
@@ -131,7 +133,8 @@ export interface DesktopApi {
   account: {
     status(): Promise<AccountStatus>;
     onStatus(cb: () => void): () => void;
-    signIn(): Promise<{ recoveryKey?: string }>;
+    signIn(code: string): Promise<{ recoveryKey?: string }>;
+    joinCode(): Promise<{ code: string; expiresAt: number }>;
     signOut(): Promise<void>;
     syncNow(): Promise<void>;
     enrollment(): Promise<{ approverName: string; code: string; approved?: boolean; rejoin?: boolean; paired?: boolean } | null>;
@@ -148,5 +151,6 @@ export interface DesktopApi {
     rename(deviceId: string, name: string): Promise<void>;
     replaceRecoveryKey(): Promise<{ recoveryKey: string }>;
     setSyncPaused(paused: boolean): Promise<void>;
+    setServerUrl(url: string | null, discardAccountData?: boolean): Promise<void>;
   };
 }
