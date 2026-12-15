@@ -9,6 +9,8 @@ export const Settings = z.object({
   /** Keep a copy's bold, links, lists and tables (a rich-text clip) instead of its plain text. */
   keepFormatting: z.boolean().default(false),
   screenshots: z.boolean().default(true),
+  /** Blur image thumbnails in history; opening one shows it. */
+  censorScreenshots: z.boolean().default(true),
   /** null = `$(xdg-user-dir PICTURES)/Screenshots`. */
   screenshotDir: z.string().min(1).max(4096).nullable().default(null),
   /** 0 keeps history forever. Pinned and favorite items are always kept. */

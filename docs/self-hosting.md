@@ -40,9 +40,11 @@ thing to share:
 
 - **New account:** account name + server password, **First device: create my account**. One account per
   person; names are unique, ignoring case.
-- **Another device for an account:** on a connected device, Devices, Add a device, **Show a join code**
-  (single use, valid 15 minutes, stored on the server only as a hash). Enter it on the new device under
-  **Add this device to my account**, then connect it with the QR code or approve it there.
+- **Another device for an account:** on the new device, **Add this device to my account** shows a QR
+  code; on a connected phone, Devices, Add a device, **Scan its QR code**. That signs the new device in
+  and connects it. No camera (a new phone joining a desktop)? On a connected device, Devices, Add a device,
+  **Show a join code** (single use, valid 15 minutes, stored on the server only as a hash), choose **Enter a
+  join code instead** on the new device and type it, then connect it with the QR code or approve it there.
 - **No connected device at hand** (all signed out or lost): **Add this device to my account** with the
   account name + server password. A device whose session ran out signs back in the same way.
 

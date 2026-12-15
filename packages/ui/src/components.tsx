@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowUp, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, ExternalLink, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
+import { ArrowUp, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, ExternalLink, EyeOff, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
 import { REPO_URL, type ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 import { htmlToText } from '@clipply/sync-engine/html';
@@ -141,9 +141,21 @@ interface CardProps {
   onSelect?: (() => void) | undefined;
   /** Called after a copy started from the keyboard (Enter/Space), e.g. to hide the desktop window for pasting. */
   onPick?: (() => void) | undefined;
+  /** Blur the image thumbnail (the "Censor screenshots" setting); the viewer still shows it. */
+  censor?: boolean | undefined;
 }
 
-export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, onPick }: CardProps) {
+/** Blur laid over an image thumbnail; the image itself is untouched and clicks pass through to the card. */
+function CensorOverlay() {
+  return (
+    // Light enough to tell images apart by shape and colour, too strong to read text in them.
+    <span aria-hidden data-censor className="pointer-events-none absolute inset-0 rounded-[inherit] backdrop-blur-[7px]">
+      <EyeOff className="absolute right-1.5 bottom-1.5 size-4 text-white drop-shadow-[0_1px_2px_rgb(0_0_0_/0.7)]" />
+    </span>
+  );
+}
+
+export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, onPick, censor }: CardProps) {
   const client = useClipply();
   const { meta } = item;
   const KindIcon = KIND_ICON[meta.kind];
@@ -238,7 +250,10 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
       >
         {meta.kind === 'image' ? (
           thumb ? (
-            <img src={thumb} alt={meta.title ?? 'Clipboard image'} className="max-h-36 rounded-lg border border-line object-contain max-sm:max-h-28" />
+            <span className="relative block w-fit rounded-lg">
+              <img src={thumb} alt={meta.title ?? 'Clipboard image'} className="block max-h-36 rounded-lg border border-line object-contain max-sm:max-h-28" />
+              {censor && <CensorOverlay />}
+            </span>
           ) : (
             <div className="flex h-20 items-center justify-center rounded-lg bg-surface text-sm text-muted">Image</div>
           )
@@ -449,8 +464,10 @@ export function ClipList(props: {
   onPick?: () => void;
   /** Clips per page; only that page is fetched from the platform. */
   pageSize?: number;
+  /** See ClipCard `censor`. */
+  censor?: boolean;
 }) {
-  const { filter, deviceNames = {}, now = Date.now(), onOpen, layout = 'list', onPick, pageSize = 100 } = props;
+  const { filter, deviceNames = {}, now = Date.now(), onOpen, layout = 'list', onPick, pageSize = 100, censor = false } = props;
   const client = useClipply();
   const [page, setPage] = useState(0);
   // A new search or filter starts again at the first page.
@@ -543,7 +560,7 @@ export function ClipList(props: {
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {items.map((item) => (
             <li key={item.id}>
-              <MediaTile item={item} now={now} deviceName={deviceNames[item.meta.originDeviceId]} onOpen={onOpen} {...(selected ? { selected: selected.has(item.id), onSelect: () => toggle(item.id) } : {})} />
+              <MediaTile item={item} now={now} deviceName={deviceNames[item.meta.originDeviceId]} onOpen={onOpen} censor={censor} {...(selected ? { selected: selected.has(item.id), onSelect: () => toggle(item.id) } : {})} />
             </li>
           ))}
         </ul>
@@ -552,7 +569,7 @@ export function ClipList(props: {
           {items.map((item) => (
             <li key={item.id}>
               <ClipCard
-                item={item} now={now} deviceName={deviceNames[item.meta.originDeviceId]} onOpen={onOpen} onPick={onPick}
+                item={item} now={now} deviceName={deviceNames[item.meta.originDeviceId]} onOpen={onOpen} onPick={onPick} censor={censor}
                 {...(selected ? { selected: selected.has(item.id), onSelect: () => toggle(item.id) } : {})}
               />
             </li>
@@ -581,7 +598,7 @@ export function ClipList(props: {
  * favorite and delete. Delete is the same library removal as the list, so the clip also leaves the
  * Clipboard tab and the deletion syncs to other devices. Clicking the preview opens the viewer.
  */
-export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }: CardProps) {
+export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect, censor }: CardProps) {
   const client = useClipply();
   const { meta } = item;
   const isFile = meta.kind === 'file';
@@ -620,9 +637,12 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect }:
         title={name}
         className="block w-full cursor-pointer scroll-mt-48 scroll-mb-6 rounded-t-2xl text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       >
-        <div className="flex aspect-square items-center justify-center bg-surface">
+        <div className="relative flex aspect-square items-center justify-center bg-surface">
           {thumb ? (
-            <img src={thumb} alt={meta.title ?? 'Clipboard image'} loading="lazy" className="size-full object-cover" />
+            <>
+              <img src={thumb} alt={meta.title ?? 'Clipboard image'} loading="lazy" className="size-full object-cover" />
+              {censor && <CensorOverlay />}
+            </>
           ) : (
             <span aria-hidden className="pad flex size-14 items-center justify-center rounded-2xl [--pad:var(--kind)]">
               <KindIcon className="size-7" />

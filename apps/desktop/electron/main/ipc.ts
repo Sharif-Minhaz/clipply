@@ -160,6 +160,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.approvalCode, z.tuple([Id]), (id) => acct().approvalCode(id));
   handle(CH.pairingQr, z.tuple([]), () => acct().pairingQr());
   handle(CH.checkPairing, z.tuple([]), () => acct().checkPairing());
+  handle(CH.signInByQr, z.tuple([]), () => acct().signInByQr());
   handle(CH.confirmApproval, z.tuple([Id]), (id) => acct().confirmApproval(id));
   handle(CH.revoke, z.tuple([Id]), (id) => acct().revoke(id));
   handle(CH.rename, z.tuple([Id, DeviceName]), (id, name) => acct().rename(id, name));

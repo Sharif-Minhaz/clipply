@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { ClipView } from '@clipply/sync-engine';
 import type { ClipKind } from '@clipply/shared-schemas';
 
-import { ClipplyProvider, formattedDocument, ItemViewer, looksLikeText, OcrLanguageRows, parseCsv, previewKind, SimilarPanel, useDeviceNames, type AccountClient, type ClipplyClient } from './index';
+import { ClipList, ClipplyProvider, formattedDocument, ItemViewer, looksLikeText, OcrLanguageRows, parseCsv, previewKind, SimilarPanel, useDeviceNames, type AccountClient, type ClipplyClient } from './index';
 import { optimistic } from './optimistic';
 import { brightnessMap, groupSimilarImages, type ImageMark } from './similarImages';
 
@@ -33,6 +33,25 @@ describe('search results', () => {
     const hits = [view('img', 'image'), view('long', 'text', 'only the start')];
     const layer = optimistic(client({ list: async () => ({ items: hits, total: 2 }) }));
     expect((await layer.list({ query: 'needle' })).items.map((v) => v.id)).toEqual(['img', 'long']);
+  });
+});
+
+describe('censor screenshots', () => {
+  it('blurs image thumbnails in the list and grid only when on, and still copies', async () => {
+    const user = userEvent.setup();
+    const copy = vi.fn(async () => {});
+    const c = client({ copy, list: async () => ({ items: [view('img', 'image')], total: 1 }), readThumb: async () => bytes('t') });
+    const { container, rerender } = render(<ClipplyProvider client={c}><ClipList filter={{}} censor /></ClipplyProvider>);
+    await screen.findByRole('img', { name: 'Clipboard image' });
+    expect(container.querySelector('[data-censor]')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Copy image item' }));
+    expect(copy).toHaveBeenCalledWith('img');
+    rerender(<ClipplyProvider client={c}><ClipList filter={{}} layout="grid" censor /></ClipplyProvider>);
+    await screen.findByRole('img', { name: 'Clipboard image' });
+    expect(container.querySelector('[data-censor]')).toBeTruthy();
+    rerender(<ClipplyProvider client={c}><ClipList filter={{}} /></ClipplyProvider>);
+    await screen.findByRole('img', { name: 'Clipboard image' });
+    expect(container.querySelector('[data-censor]')).toBeNull();
   });
 });
 

@@ -27,7 +27,7 @@ Search, keyboard navigation, on-device text recognition in images (OCR), text tr
 1. **Run your server:** with Docker on your own machine ([docs/self-hosting.md](docs/self-hosting.md)) or on Vercel ([docs/deployment.md](docs/deployment.md)). You set a **server password** (`SIGNUP_PASSWORD`) there; keep it private.
 2. **Install the apps** ([below](#install-and-verify)) and enter your server's address when asked (later: **Settings → Server**).
 3. **First device:** **Devices → First device: create my account**, enter an account name and the server password. Save the **recovery key** it shows once.
-4. **More devices:** **Devices → Add this device to my account**, with a join code from a connected device (**Devices → Add a device → Show a join code**), or the account name and server password. Then connect it from a device you already use (QR code or matching codes), or enter the recovery key on it.
+4. **More devices:** **Devices → Add this device to my account** shows a QR code; scan it from your connected phone (**Devices → Add a device → Scan its QR code**) and the device is signed in and connected. Without a camera: a join code from a connected device (**Devices → Add a device → Show a join code**), or the account name and server password. Then connect it from a device you already use (QR code or matching codes), or enter the recovery key on it.
 
 Neither the server password nor a join code unlocks your clips: only your devices and your recovery key do.
 

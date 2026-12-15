@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppVersion, BackupPanel, friendlyError, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, CensorScreenshotsRow, friendlyError, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { MobileSettings, Runtime } from '../services/runtime';
 
@@ -34,6 +34,7 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
         />
       </SettingsSection>
       <SettingsSection title="History" description="Favorite clips are always kept.">
+        <CensorScreenshotsRow checked={s.censorScreenshots} onChange={(v) => update({ censorScreenshots: v })} />
         <SettingRow label={<label htmlFor="retention">Keep clips for</label>}>
           <select id="retention" value={s.retentionDays} onChange={(e) => update({ retentionDays: Number(e.target.value) })} className={selectClass}>
             {RETENTION.map((d) => <option key={d} value={d}>{d === 0 ? 'Forever' : d === 365 ? '1 year' : `${d} day${d > 1 ? 's' : ''}`}</option>)}

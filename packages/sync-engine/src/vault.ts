@@ -6,7 +6,7 @@ import {
   type DeviceKeyPairs, type Keyring, type RosterEntry, type SealedEnvelope,
 } from '@clipply/crypto';
 import type { ApiClient } from '@clipply/api-client';
-import { ENVELOPE_HISTORY_PAGE, type KeyEnvelope, type RecoveryEnvelope } from '@clipply/shared-schemas';
+import { ENVELOPE_HISTORY_PAGE, JOIN_CODE_ALPHABET, JOIN_CODE_LENGTH, type KeyEnvelope, type RecoveryEnvelope } from '@clipply/shared-schemas';
 
 export interface DeviceIdentity {
   deviceId: string;
@@ -91,6 +91,8 @@ export function enrollmentCodeFor(newDevice: DevicePublicKeys, approver: DeviceP
 /** A pairing QR this device shows: its id, its key fingerprint and a one-time secret. */
 export interface PairingOffer {
   text: string;
+  /** Set when shown before sign-in: the join code this device signs in with once the scanner registers it. */
+  joinCode?: string;
   secret: Uint8Array;
 }
 
@@ -98,19 +100,21 @@ export interface ScannedPairing {
   deviceId: string;
   fingerprint: Uint8Array;
   secret: Uint8Array;
+  joinCode?: string;
 }
 
-const PAIRING_QR = /^clipply-pair:1:([0-9a-fA-F-]{36}):([A-Za-z0-9_-]{43}):([A-Za-z0-9_-]{22})$/;
+const PAIRING_QR = new RegExp(`^clipply-pair:1:([0-9a-fA-F-]{36}):([A-Za-z0-9_-]{43}):([A-Za-z0-9_-]{22})(?::([${JOIN_CODE_ALPHABET}]{${JOIN_CODE_LENGTH}}))?$`);
 
-export function createPairingOffer(me: DeviceIdentity): PairingOffer {
+export function createPairingOffer(me: DeviceIdentity, joinCode?: string): PairingOffer {
   const secret = pairingSecret();
-  return { secret, text: `clipply-pair:1:${me.deviceId}:${toB64(pairingFingerprint(selfEntry(me)))}:${toB64(secret)}` };
+  const text = `clipply-pair:1:${me.deviceId}:${toB64(pairingFingerprint(selfEntry(me)))}:${toB64(secret)}${joinCode ? `:${joinCode}` : ''}`;
+  return { secret, text, ...(joinCode ? { joinCode } : {}) };
 }
 
 export function parsePairingQr(text: string): ScannedPairing {
   const m = PAIRING_QR.exec(text.trim());
   if (!m) throw new VaultProtocolError('This is not a Clipply pairing code.');
-  return { deviceId: m[1]!, fingerprint: fromB64(m[2]!), secret: fromB64(m[3]!) };
+  return { deviceId: m[1]!, fingerprint: fromB64(m[2]!), secret: fromB64(m[3]!), ...(m[4] ? { joinCode: m[4] } : {}) };
 }
 
 /**

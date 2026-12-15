@@ -63,6 +63,11 @@ export const selectClass =
   // Tailwind splits classes on spaces and quotes, so the inline SVG is fully URL-encoded.
   "appearance-none rounded-lg border border-line bg-surface bg-[length:16px] bg-[right_0.6rem_center] bg-no-repeat py-2 pr-9 pl-3 text-sm font-medium text-ink bg-[url('data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22%2346575d%22%20stroke-width=%222%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22m6%209%206%206%206-6%22/%3E%3C/svg%3E')]";
 
+/** The "Censor screenshots" switch, the same in every app. */
+export function CensorScreenshotsRow({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return <SwitchRow label="Censor screenshots" hint="Blurs images in your history. Open one to see it; copying still works." checked={checked} onChange={onChange} />;
+}
+
 /** Buttons used across settings and account screens. */
 export const buttonClass = {
   plain: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap border border-line bg-raised px-3.5 py-2 text-sm font-semibold text-ink transition-colors hover:border-muted/60 hover:bg-surface disabled:opacity-50 aria-disabled:opacity-50',

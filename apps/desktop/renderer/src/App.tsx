@@ -100,9 +100,9 @@ export function App() {
         {tab !== 'devices' && (
           <div className="px-6 pt-4 empty:hidden"><JoinRequestBanner account={window.clipply.account} onReview={() => setTab('devices')} /></div>
         )}
-        {tab === 'clipboard' && <HistoryScreen base={{}} empty="Nothing copied yet. Copy something anywhere and it lands here." />}
-        {tab === 'favorites' && <HistoryScreen base={{ favorite: true }} empty="Star a clip to keep it here for quick access." />}
-        {tab === 'media' && <HistoryScreen base={{ kinds: MEDIA_KINDS }} grid empty="No images or files yet. Copy an image or add a file and it shows up here." />}
+        {tab === 'clipboard' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{}} empty="Nothing copied yet. Copy something anywhere and it lands here." />}
+        {tab === 'favorites' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ favorite: true }} empty="Star a clip to keep it here for quick access." />}
+        {tab === 'media' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ kinds: MEDIA_KINDS }} grid empty="No images or files yet. Copy an image or add a file and it shows up here." />}
         {tab === 'devices' && <DevicesScreen />}
         {tab === 'settings' && <SettingsScreen status={status} onChanged={refresh} />}
       </main>
@@ -114,7 +114,7 @@ export function App() {
   );
 }
 
-function HistoryScreen({ base, empty, grid }: { base: ListFilter; empty: string; grid?: boolean }) {
+function HistoryScreen({ base, empty, grid, censor }: { base: ListFilter; empty: string; grid?: boolean; censor: boolean }) {
   const [query, setQuery] = useState('');
   const [kinds, setKinds] = useState<ClipKind[]>([]);
   const [open, setOpen] = useState<{ item: ClipView; action: 'scan' | undefined } | null>(null);
@@ -155,7 +155,7 @@ function HistoryScreen({ base, empty, grid }: { base: ListFilter; empty: string;
     <div className="pb-8">
       <SearchStrip query={query} onQuery={setQuery} kinds={kinds} onKinds={setKinds} inputRef={searchRef} searchShortcut="Ctrl F" action={<SyncButton account={window.clipply.account} />} {...(base.kinds ? { kindOptions: base.kinds } : {})} />
       <div className={`mx-auto px-6 pt-1 ${grid ? 'max-w-6xl' : 'max-w-[calc(48rem+3rem)]'}`}>
-        <ClipList filter={filter} onOpen={(item, action) => setOpen({ item, action })} emptyText={empty} deviceNames={deviceNames} layout={grid ? 'grid' : 'list'} onPick={() => void window.clipply.hideWindow()} />
+        <ClipList filter={filter} onOpen={(item, action) => setOpen({ item, action })} emptyText={empty} deviceNames={deviceNames} layout={grid ? 'grid' : 'list'} censor={censor} onPick={() => void window.clipply.hideWindow()} />
       </div>
       {open && <ItemViewer item={open.item} deviceName={deviceNames[open.item.meta.originDeviceId]} action={open.action} onClose={() => setOpen(null)} onPick={() => void window.clipply.hideWindow()} />}
       {Object.keys(base).length === 0 && <AddClip />}

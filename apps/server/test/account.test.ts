@@ -215,6 +215,25 @@ describe('AccountController (shared by desktop and Android)', () => {
       expect(phone.ring().roster).toHaveLength(2);
     });
 
+    it('a signed-out desktop shows its QR; the phone that scans it signs it in and connects it, no codes typed', async () => {
+      const phone = await app('qs', 'Phone');
+      await phone.library.capture({ type: 'text', text: 'from the phone' });
+      await phone.signIn();
+      const desk = await app('qs', 'Desk');
+      const qr = await desk.account.pairingQr();
+
+      expect(await desk.account.signInByQr()).toBe(false); // nobody scanned yet
+      const scanned = phone.account.pairWithQr(qr);
+      await vi.waitFor(async () => expect(await desk.account.signInByQr()).toBe(true), { timeout: 5_000, interval: 200 });
+      expect(await scanned).toEqual({ name: 'Desk' });
+      expect(await desk.account.enrollment()).toMatchObject({ approverName: 'Phone', paired: true });
+      expect(desk.account.getStatus()).toMatchObject({ signedIn: true, deviceStatus: 'authorized', vault: 'ready' });
+      await desk.account.sync();
+      expect(desk.library.list().map((v) => v.preview)).toContain('from the phone');
+      // The join code in the QR worked once.
+      await expect(phone.account.pairWithQr(qr)).rejects.toThrow();
+    });
+
     it('a new phone scans the connected desktop, which approves it while showing its code', async () => {
       const desk = await app('qb', 'Desk');
       await desk.signIn();

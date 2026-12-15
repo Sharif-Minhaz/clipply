@@ -2,7 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { JoinSignInRequest, PasswordSignInRequest, RefreshRequest, type AuthResponse, type Device, type RegisterDeviceRequest } from '@clipply/shared-schemas';
 
-import type { DeviceDoc, Store, UserDoc } from '../../db';
+import { isDuplicate, type DeviceDoc, type Store, type UserDoc } from '../../db';
 import { HttpError, parse } from '../../errors';
 import { findJoinCode, nameKey, spendJoinCode } from './joinCodes';
 import { createSession, hash, revokeSessionByToken, rotateSession, signAccessToken } from './tokens';
@@ -75,7 +75,6 @@ async function signedIn(d: AuthDeps, user: UserDoc, device: DeviceDoc): Promise<
 const isCurrentAccount = (user: UserDoc | null): user is UserDoc => !!user?.name;
 
 /** Duplicate key: the unique account name was taken by a request that got there first. */
-const isDuplicate = (error: unknown): boolean => (error as { code?: number }).code === 11000;
 
 /** Compared as hashes, so neither the time taken nor the length gives the password away. */
 const samePassword = (given: string, expected: string): boolean =>

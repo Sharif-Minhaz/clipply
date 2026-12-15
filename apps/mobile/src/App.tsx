@@ -119,7 +119,7 @@ function History({ rt, tab, base, empty, grid }: { rt: Runtime; tab: number; bas
     />
     <div className="space-y-2 px-3 pt-2 pb-20">
       {Object.keys(base).length === 0 && <UpdateNotice client={rt.updates} />}
-      <ClipList filter={filter} onOpen={(item, action) => setOpen({ item, action })} emptyText={empty} deviceNames={deviceNames} layout={grid ? 'grid' : 'list'} pageSize={50} />
+      <ClipList filter={filter} onOpen={(item, action) => setOpen({ item, action })} emptyText={empty} deviceNames={deviceNames} layout={grid ? 'grid' : 'list'} pageSize={50} censor={rt.settings().censorScreenshots} />
     </div>
       {open && <ItemViewer item={open.item} deviceName={deviceNames[open.item.meta.originDeviceId]} action={open.action} onClose={() => setOpen(null)} />}
       {Object.keys(base).length === 0 && (

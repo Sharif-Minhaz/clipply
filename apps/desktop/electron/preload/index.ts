@@ -74,6 +74,7 @@ const api: DesktopApi = {
     approvalCode: (id) => ipcRenderer.invoke(CH.approvalCode, id),
     pairingQr: () => ipcRenderer.invoke(CH.pairingQr),
     checkPairing: () => ipcRenderer.invoke(CH.checkPairing),
+    signInByQr: () => ipcRenderer.invoke(CH.signInByQr),
     confirmApproval: (id) => ipcRenderer.invoke(CH.confirmApproval, id),
     revoke: (id) => ipcRenderer.invoke(CH.revoke, id),
     rename: (id, name) => ipcRenderer.invoke(CH.rename, id, name),

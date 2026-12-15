@@ -229,6 +229,7 @@ async function main(): Promise<void> {
     provider: provider.name,
     session: isWaylandSession ? 'wayland' : process.env.XDG_SESSION_TYPE === 'x11' ? 'x11' : 'unknown',
     monitoring: core?.settings.monitoring ?? false,
+    censorScreenshots: core?.settings.censorScreenshots ?? true,
     screenshotDir,
     screenshotWatching: screenshotWatch !== null,
     items: library?.list().length ?? 0,

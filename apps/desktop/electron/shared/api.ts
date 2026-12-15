@@ -51,6 +51,7 @@ export const CH = {
   approvalCode: 'devices:approval-code',
   pairingQr: 'devices:pairing-qr',
   checkPairing: 'devices:check-pairing',
+  signInByQr: 'account:sign-in-by-qr',
   confirmApproval: 'devices:confirm-approval',
   revoke: 'devices:revoke',
   rename: 'devices:rename',
@@ -73,6 +74,7 @@ export interface DesktopStatus {
   /** Wayland session with Electron on XWayland, or plain X11. */
   session: 'wayland' | 'x11' | 'unknown';
   monitoring: boolean;
+  censorScreenshots: boolean;
   screenshotDir: string | null;
   screenshotWatching: boolean;
   items: number;
@@ -140,6 +142,7 @@ export interface DesktopApi {
     enrollment(): Promise<{ approverName: string; code: string; approved?: boolean; rejoin?: boolean; paired?: boolean } | null>;
     pairingQr(): Promise<string>;
     checkPairing(): Promise<{ name: string } | null>;
+  signInByQr(): Promise<boolean>;
     acceptEnrollment(): Promise<void>;
     recover(recoveryKey: string): Promise<void>;
     devices(): Promise<DeviceInfo[]>;

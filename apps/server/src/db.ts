@@ -1,6 +1,9 @@
 import type { ClientSession, Collection, Db, MongoClient } from 'mongodb';
 import type { Device, EncryptedItem, KeyEnvelope, PushResult, RecoveryEnvelope } from '@clipply/shared-schemas';
 
+/** A unique index refused the insert (MongoDB E11000). */
+export const isDuplicate = (error: unknown): boolean => (error as { code?: number }).code === 11000;
+
 export interface UserDoc {
   _id: string;
   /** Chosen when the account is created; shown on every device. */

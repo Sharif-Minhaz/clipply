@@ -42,6 +42,7 @@ function fake(initial: Partial<AccountStatus>, devices: DeviceInfo[] = []) {
     rename: vi.fn(async () => {}),
     pairingQr: vi.fn(async () => 'clipply-pair:1:test'),
     checkPairing: vi.fn(async (): Promise<{ name: string } | null> => null),
+    signInByQr: vi.fn(async () => false),
   };
   return Object.assign(client, { set });
 }
@@ -133,17 +134,30 @@ describe('DevicesPanel', () => {
 });
 
 describe('sign in on a later device', () => {
+  it('shows this device\'s QR first and signs in once a connected phone has scanned it', async () => {
+    const user = userEvent.setup();
+    const client = fake({});
+    (client.signInByQr as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false).mockResolvedValue(true);
+    render(<DevicesPanel account={client} />);
+    await user.click(await screen.findByLabelText('Add this device to my account'));
+    expect(await screen.findByRole('img', { name: 'Pairing QR code' })).toBeTruthy();
+    expect(screen.queryByLabelText('Join code')).toBeNull();
+    await waitFor(() => expect(client.signInByQr).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+  }, 12_000);
+
   it('joins with a code, or with the account name and server password when no other device is at hand', async () => {
     const user = userEvent.setup();
     const client = fake({});
     render(<DevicesPanel account={client} />);
     await user.click(await screen.findByLabelText('Add this device to my account'));
+    await user.click(screen.getByRole('button', { name: 'Enter a join code instead' }));
     await user.type(screen.getByLabelText('Join code'), 'abcde fghjk mnpqr stvwx');
     await user.click(screen.getByRole('button', { name: 'Add this device' }));
     await waitFor(() => expect(client.signIn).toHaveBeenCalledWith({ code: 'abcde fghjk mnpqr stvwx' }));
 
     client.set({ signedIn: false });
     await user.click(await screen.findByLabelText('Add this device to my account'));
+    await user.click(screen.getByRole('button', { name: 'Enter a join code instead' }));
     await user.click(screen.getByRole('button', { name: /Use the account name and server password/ }));
     await user.type(screen.getByLabelText('Account name'), 'Sharif');
     await user.type(screen.getByLabelText('Server password'), 'server-password');

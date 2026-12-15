@@ -4,7 +4,7 @@ import { kvRepo, outboxRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
 import type { ZodType } from 'zod';
 import {
-  ACCOUNT_DATA_AT_RISK, AccountName, JoinCode, ServerPassword, ServerUrl, type DeviceOs, type DevicePlatform, type JoinCodeResponse, type SignInInput,
+  ACCOUNT_DATA_AT_RISK, AccountName, JoinCode, joinCodeFrom, JOIN_CODE_LENGTH, ServerPassword, ServerUrl, type DeviceOs, type DevicePlatform, type Device, type JoinCodeResponse, type SignInInput,
 } from '@clipply/shared-schemas';
 
 import type { ClipLibrary } from './library';
@@ -90,6 +90,8 @@ const DEVICE_NAMES = 'devices.names';
 const NAMES_MAX_AGE_MS = 6 * 3_600_000;
 const ACCESS_SKEW_MS = 60_000;
 const PAIRING_TTL_MS = 10 * 60_000;
+/** How long a connected device that scanned a signed-out device's QR waits for it to sign in (it checks every few seconds). */
+const QR_SIGN_IN_WAIT_MS = 60_000;
 
 /** What a person typed, checked by `schema`; its first message (written for people) becomes the error. */
 function parseTyped<T>(schema: ZodType<T>, input: string, fallback: string): T {
@@ -429,21 +431,41 @@ export class AccountController {
    * device shows it to a new one. Each code is valid for 10 minutes.
    */
   async pairingQr(): Promise<string> {
-    if (!this.session) throw new Error('sign in first');
-    const offer = createPairingOffer(this.identity);
+    if (!this.session && !this.serverUrl) throw new Error('Enter your server address first');
+    // Signed out: the QR also carries a join code this device picked; see signInByQr.
+    const offer = createPairingOffer(this.identity, this.session ? undefined : joinCodeFrom(crypto.getRandomValues(new Uint8Array(JOIN_CODE_LENGTH))));
     // Earlier codes stay valid until they expire: one may have been scanned just before the screen refreshed it.
     this.pairings = [...this.pairings.filter((p) => p.expiresAt > this.now()), { offer, expiresAt: this.now() + PAIRING_TTL_MS }];
     return offer.text;
   }
 
   /**
-   * Scanner side. A connected device scanning a new one approves it at once; a new device scanning
-   * a connected one asks it to approve (that device finishes while it shows its code).
+   * Polled while a signed-out device shows its pairing QR: signs in once a connected device has scanned
+   * it and registered its join code. True when signed in; false while nobody has scanned it yet.
+   */
+  async signInByQr(): Promise<boolean> {
+    if (this.session) return true;
+    for (const { offer } of this.pairings.filter((p) => p.expiresAt > this.now() && p.offer.joinCode).reverse()) {
+      try {
+        await this.signIn({ code: offer.joinCode! });
+        return true;
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 401)) throw error;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Scanner side. A connected device scanning a new one approves it at once (a signed-out one first
+   * gets the join code from its QR registered, and signs in with it); a new device scanning a
+   * connected one asks it to approve (that device finishes while it shows its code).
    */
   async pairWithQr(text: string): Promise<{ name: string }> {
     const qr = parsePairingQr(text);
-    const shower = (await this.api.listDevices()).devices.find((d) => d.id === qr.deviceId);
+    let shower = (await this.api.listDevices()).devices.find((d) => d.id === qr.deviceId);
     if (this.status.vault === 'ready' && this.status.deviceStatus === 'authorized') {
+      if (!shower && qr.joinCode) shower = await this.awaitQrSignIn(qr.deviceId, qr.joinCode);
       if (shower?.status !== 'pending') throw new Error('This code is not from a device waiting to join your account.');
       const proof = answerPairing(qr, this.identity, shower);
       await this.api.claimDevice(shower.id, { proof });
@@ -472,6 +494,20 @@ export class AccountController {
       return { name: d.name };
     }
     return null;
+  }
+
+  /** Registers the join code from a signed-out device's QR, then waits for that device to sign in with it. */
+  private async awaitQrSignIn(deviceId: string, code: string): Promise<Device> {
+    const issued = await this.api.joinCode({ code });
+    // An older server ignores the requested code and makes up its own, which the other device cannot know.
+    if (issued.code.replace(/-/g, '') !== code) throw new Error('Update your Clipply server to connect devices by QR code, or use a join code.');
+    const until = this.now() + QR_SIGN_IN_WAIT_MS;
+    while (this.now() < until) {
+      await new Promise((r) => setTimeout(r, 1_500));
+      const shower = (await this.api.listDevices()).devices.find((d) => d.id === deviceId);
+      if (shower) return shower;
+    }
+    throw new Error('The other device did not sign in. Keep its QR code on screen and scan it again.');
   }
 
   private liveOffers(): PairingOffer[] {

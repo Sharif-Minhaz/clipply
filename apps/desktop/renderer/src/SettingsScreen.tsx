@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppVersion, BackupPanel, friendlyError, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, CensorScreenshotsRow, friendlyError, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { DesktopStatus } from '../../electron/shared/api';
 import type { Settings } from '../../electron/main/settings';
@@ -91,6 +91,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
       )}
 
       <SettingsSection title="History" description="Favorite clips are always kept.">
+        <CensorScreenshotsRow checked={settings.censorScreenshots} onChange={(v) => void update({ censorScreenshots: v })} />
         <SettingRow label={<label htmlFor="retention">Keep clips for</label>}>
           <select id="retention" value={settings.retentionDays} onChange={(e) => void update({ retentionDays: Number(e.target.value) })} className={selectClass}>
             {RETENTION.map((r) => <option key={r.days} value={r.days}>{r.label}</option>)}

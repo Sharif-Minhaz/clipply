@@ -65,6 +65,8 @@ export const MobileSettings = z.object({
   monitoring: z.boolean().default(true),
   captureOnOpen: z.boolean().default(true),
   screenshots: z.boolean().default(false),
+  /** Blur image thumbnails in history; opening one shows it. */
+  censorScreenshots: z.boolean().default(true),
   retentionDays: z.number().int().min(0).max(3650).default(30),
   /** Fetch Open Graph images for links (the site sees this device's IP). */
   linkPreviews: z.boolean().default(true),
@@ -410,6 +412,7 @@ export async function boot(): Promise<Runtime> {
     approvalCode: (id) => account.approvalCode(id),
     pairingQr: () => account.pairingQr(),
     checkPairing: () => account.checkPairing(),
+    signInByQr: () => account.signInByQr(),
     scanPairing: async () => {
       const { text } = await ClipplyNative.scanQr();
       return text ? account.pairWithQr(text) : null;

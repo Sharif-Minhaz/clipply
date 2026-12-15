@@ -30,6 +30,8 @@ export interface AccountClient {
   pairingQr(): Promise<string>;
   /** Polled while a connected device shows its QR: the device it just approved, if one scanned it. */
   checkPairing(): Promise<{ name: string } | null>;
+  /** Polled while this signed-out device shows its pairing QR: true once a connected device scanned it and this device signed in. */
+  signInByQr(): Promise<boolean>;
   /** Where a camera is available (Android): scan another device's QR and pair; null when cancelled. */
   scanPairing?: () => Promise<{ name: string } | null>;
   acceptEnrollment(): Promise<void>;
@@ -221,7 +223,7 @@ function Enrollment({ account }: { account: AccountClient }) {
           </div>
         ) : (
           <div className="space-y-3">
-            <p className="text-sm text-muted">On a connected phone, open Clipply → Devices → <span className="font-semibold">Scan QR code</span> and scan this:</p>
+            <p className="text-sm text-muted">Signed in. Last step: a connected device shares your encryption keys with this one. {SCAN_STEPS}</p>
             <PairingQr account={account} />
             {account.scanPairing && (
               <Button busy={busy} onClick={() => void run(async () => void (await account.scanPairing!()))}>
@@ -411,6 +413,40 @@ export function QrSvg({ text, label }: { text: string; label: string }) {
   );
 }
 
+/** Where a connected phone scans a new device's QR. */
+const SCAN_STEPS = <>On a connected phone, open Clipply → Devices → Add a device → <span className="font-semibold">Scan its QR code</span>, and scan this:</>;
+
+/** Signed out: shows this device's QR and signs in as soon as a connected phone has scanned it. */
+function QrSignIn({ account, onError }: { account: AccountClient; onError: (message: string) => void }) {
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    // One check at a time: each is a sign-in attempt, and the server limits those. A failed check is shown and retried.
+    const poll = (): void => {
+      account.signInByQr()
+        .catch((e: unknown) => {
+          if (alive) onError(message(e));
+          return false;
+        })
+        .then((done) => {
+          if (alive && !done) timer = setTimeout(poll, 4000);
+        });
+    };
+    timer = setTimeout(poll, 4000);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [account, onError]);
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">{SCAN_STEPS}</p>
+      <PairingQr account={account} />
+      <p role="status" className="flex items-center justify-center gap-2 text-xs text-muted"><Spinner /> Waiting for your phone…</p>
+    </div>
+  );
+}
+
 /** This device's pairing QR, refreshed before the 10-minute secret expires. */
 function PairingQr({ account }: { account: AccountClient }) {
   const [text, setText] = useState<string | null>(null);
@@ -452,17 +488,25 @@ function AddDevice({ account, onAdded }: { account: AccountClient; onAdded: () =
     };
   }, [account, showing, onAdded]);
 
+  const [connecting, setConnecting] = useState(false);
   const scan = (): void => {
     setError(null);
+    setAdded(null);
+    setConnecting(true);
     account.scanPairing!().then((r) => {
       if (!r) return;
       setAdded(r.name);
       onAdded();
-    }, (e: unknown) => setError(message(e)));
+    }, (e: unknown) => setError(message(e))).finally(() => setConnecting(false));
   };
 
   return (
-    <SettingsSection title="Add a device" description="On the new device, sign in with a join code from here. Then connect it with its QR code, or approve it in the list above.">
+    <SettingsSection
+      title="Add a device"
+      description={account.scanPairing
+        ? 'Scan the QR code the new device shows when you add it to your account. No camera? Show a join code here and type it on the new device.'
+        : 'On the new device, choose “Enter a join code instead” and type a join code from here. Then connect it with its QR code, or approve it in the list above.'}
+    >
       <ActionRow
         icon={KeyRound}
         label={joinCode ? 'Hide the join code' : 'Show a join code'}
@@ -494,6 +538,7 @@ function AddDevice({ account, onAdded }: { account: AccountClient; onAdded: () =
           <p className="text-center text-xs text-muted">On the new phone, tap “Scan the other device's code instead”.</p>
         </div>
       )}
+      {connecting && <p role="status" className="flex items-center gap-2 text-sm text-muted"><Spinner /> Connecting…</p>}
       {added && <p role="status" className="flex items-center gap-2 text-sm font-semibold text-accent"><ShieldCheck aria-hidden className="size-4" /> {added} is connected.</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </SettingsSection>
@@ -578,13 +623,14 @@ const fieldClass = 'w-full min-w-0 rounded-lg border border-line bg-surface px-2
  * First device: account name + server password create the account. Any later device: a join code from a
  * connected device, or (none at hand) the account name + server password; it then waits for approval.
  */
-function SignInForm({ busy, onSignIn }: { busy: boolean; onSignIn: (how: SignInInput) => void }) {
+function SignInForm({ account, busy, onSignIn, onError }: { account: AccountClient; busy: boolean; onSignIn: (how: SignInInput) => void; onError: (message: string) => void }) {
   const [mode, setMode] = useState<'create' | 'join'>('create');
-  const [withPassword, setWithPassword] = useState(false);
+  // Joining: show this device's QR for a connected phone to scan, or type a join code (a phone joining a desktop has nothing to scan it with).
+  const [joinBy, setJoinBy] = useState<'qr' | 'code' | 'password'>('qr');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
-  const usesPassword = mode === 'create' || withPassword;
+  const usesPassword = mode === 'create' || joinBy === 'password';
   const ready = usesPassword ? !!name.trim() && !!password : !!code.trim();
   const submit = (): void => {
     if (ready && !busy) onSignIn(usesPassword ? { name, password, create: mode === 'create' } : { code });
@@ -603,7 +649,14 @@ function SignInForm({ busy, onSignIn }: { busy: boolean; onSignIn: (how: SignInI
           </label>
         ))}
       </div>
-      {usesPassword ? (
+      {mode === 'join' && joinBy === 'qr' ? (
+        <>
+          <QrSignIn account={account} onError={onError} />
+          <p className="text-xs text-muted">
+            No phone to scan with? <button type="button" className={link} onClick={() => setJoinBy('code')}>Enter a join code instead</button>
+          </p>
+        </>
+      ) : usesPassword ? (
         <>
           <input aria-label="Account name" placeholder="Your name or email" autoComplete="username" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onEnter} className={fieldClass} />
           <input aria-label="Server password" type="password" placeholder="Server password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={onEnter} className={fieldClass} />
@@ -611,7 +664,7 @@ function SignInForm({ busy, onSignIn }: { busy: boolean; onSignIn: (how: SignInI
             {mode === 'create'
               ? 'The server password is SIGNUP_PASSWORD, set when your server was deployed. Choose any account name; your other devices use the same one.'
               : 'This device then waits until a connected device approves it, or you enter your recovery key. '}
-            {mode === 'join' && <button type="button" className={link} onClick={() => setWithPassword(false)}>Use a join code instead</button>}
+            {mode === 'join' && <button type="button" className={link} onClick={() => setJoinBy('code')}>Use a join code instead</button>}
           </p>
         </>
       ) : (
@@ -622,13 +675,16 @@ function SignInForm({ busy, onSignIn }: { busy: boolean; onSignIn: (how: SignInI
           />
           <p className="text-xs text-muted">
             On a connected device: Devices, Add a device, Show a join code.{' '}
-            <button type="button" className={link} onClick={() => setWithPassword(true)}>No other device at hand? Use the account name and server password</button>
+            <button type="button" className={link} onClick={() => setJoinBy('qr')}>Show a QR code instead</button>{' · '}
+            <button type="button" className={link} onClick={() => setJoinBy('password')}>No other device at hand? Use the account name and server password</button>
           </p>
         </>
       )}
-      <div className="*:w-full sm:*:w-auto">
-        <Button tone="primary" busy={busy} disabled={!ready} onClick={submit}>{busy ? 'Signing in…' : mode === 'create' ? 'Create account' : 'Add this device'}</Button>
-      </div>
+      {!(mode === 'join' && joinBy === 'qr') && (
+        <div className="*:w-full sm:*:w-auto">
+          <Button tone="primary" busy={busy} disabled={!ready} onClick={submit}>{busy ? 'Signing in…' : mode === 'create' ? 'Create account' : 'Add this device'}</Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -699,7 +755,7 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
             {status.sync.error && <p role="status" className="text-sm font-semibold text-danger">{status.sync.error} Your clips on this device are kept.</p>}
           </div>
           {status.sync.error && <p className="text-sm text-danger">{friendlyError(status.sync.error)}</p>}
-          <SignInForm busy={busy} onSignIn={signIn} />
+          <SignInForm account={account} busy={busy} onSignIn={signIn} onError={setError} />
           <p className="text-xs text-muted">
             Server: {status.serverUrl} · <button type="button" className="underline hover:text-ink" onClick={() => setServerOpen(true)}>Change</button>
           </p>

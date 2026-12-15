@@ -51,6 +51,16 @@ export const JoinCode = z.string().max(64)
   .transform((s) => s.toUpperCase().replace(/[\s-]/g, '').replace(/[IL]/g, '1').replace(/O/g, '0'))
   .pipe(z.string().regex(new RegExp(`^[${JOIN_CODE_ALPHABET}]{${JOIN_CODE_LENGTH}}$`), 'That code is not complete. Check it and try again.'));
 
+/** A fresh code from JOIN_CODE_LENGTH random bytes (256 is a multiple of 32, so every symbol is equally likely). */
+export const joinCodeFrom = (random: Uint8Array): string => [...random.subarray(0, JOIN_CODE_LENGTH)].map((b) => JOIN_CODE_ALPHABET[b % JOIN_CODE_ALPHABET.length]).join('');
+
+/**
+ * `code`: the code to register instead of a random one. A new device picks it and shows it in its
+ * pairing QR; the connected device that scans the QR registers it, and the new device signs in with it.
+ */
+export const JoinCodeRequest = z.object({ code: JoinCode.optional() });
+export type JoinCodeRequest = z.infer<typeof JoinCodeRequest>;
+
 /** Groups of five for reading and typing: ABCDE-FGHJK-MNPQR-STVWX. */
 export const formatJoinCode = (code: string): string => code.match(/.{1,5}/g)?.join('-') ?? code;
 

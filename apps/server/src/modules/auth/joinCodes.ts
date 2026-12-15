@@ -1,22 +1,23 @@
 import { randomBytes } from 'node:crypto';
-import { formatJoinCode, JOIN_CODE_ALPHABET, JOIN_CODE_LENGTH } from '@clipply/shared-schemas';
+import { formatJoinCode, joinCodeFrom, JOIN_CODE_LENGTH } from '@clipply/shared-schemas';
 
-import type { JoinCodeDoc, Store } from '../../db';
+import { isDuplicate, type JoinCodeDoc, type Store } from '../../db';
+import { HttpError } from '../../errors';
 import { hash } from './tokens';
 
 /** Read off one screen and typed on the next. */
 export const JOIN_CODE_TTL_MS = 15 * 60_000;
 
-/** 20 symbols, 5 random bits each (256 is a multiple of 32, so every symbol is equally likely). */
-function newCode(): string {
-  return [...randomBytes(JOIN_CODE_LENGTH)].map((b) => JOIN_CODE_ALPHABET[b % JOIN_CODE_ALPHABET.length]).join('');
-}
-
-/** Stores only the code's hash; the code is shown once, formatted for reading. */
-export async function createJoinCode(store: Store, userId: string, now: number): Promise<{ code: string; expiresAt: number }> {
-  const code = newCode();
+/**
+ * Stores only the code's hash; the code is shown once, formatted for reading. `chosen` (normalized): a code
+ * a new device picked for its pairing QR, registered by the connected device that scanned it.
+ */
+export async function createJoinCode(store: Store, userId: string, now: number, chosen?: string): Promise<{ code: string; expiresAt: number }> {
+  const code = chosen ?? joinCodeFrom(randomBytes(JOIN_CODE_LENGTH));
   const expiresAt = now + JOIN_CODE_TTL_MS;
-  await store.c.joinCodes.insertOne({ _id: hash(code), userId, expiresAt: new Date(expiresAt), createdAt: new Date(now) });
+  await store.c.joinCodes.insertOne({ _id: hash(code), userId, expiresAt: new Date(expiresAt), createdAt: new Date(now) }).catch((error: unknown) => {
+    throw isDuplicate(error) ? new HttpError(409, 'join_code_taken') : error;
+  });
   return { code: formatJoinCode(code), expiresAt };
 }
 
