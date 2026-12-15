@@ -239,6 +239,8 @@ export class AccountController {
     if (this.session) await this.api.logout({ refreshToken: this.session.refreshToken }).catch(() => undefined);
     this.session = null;
     await this.d.saveSession(null);
+    // No new sync starts without a session; one already running must finish before its state is wiped.
+    await Promise.all(this.syncWork);
     await this.d.library.forgetAll();
     const kv = kvRepo(this.d.db);
     await kv.set(SYNC_CURSOR, 0);
@@ -653,7 +655,11 @@ export class AccountController {
   // ── sync scheduling ────────────────────────────────────────────────────────────────────
 
   /** One sync now (single-flight). Never throws; problems land in the status. */
-  async sync(): Promise<void> {
+  sync(): Promise<void> {
+    return this.tracked(this.runSync());
+  }
+
+  private async runSync(): Promise<void> {
     if (!this.canSync()) return;
     this.update({ sync: { ...this.status.sync, state: 'syncing' } });
     try {
@@ -691,7 +697,11 @@ export class AccountController {
     this.debounce = setTimeout(() => void this.sync(), 2_000);
   }
 
-  private async probe(): Promise<void> {
+  private probe(): Promise<void> {
+    return this.tracked(this.runProbe());
+  }
+
+  private async runProbe(): Promise<void> {
     if (!this.canSync()) return;
     try {
       const state = await this.api.vaultState();
@@ -711,6 +721,14 @@ export class AccountController {
     const next = this.status.deviceStatus === 'authorized' ? pending.filter((d) => d.id !== this.identity.deviceId) : [];
     if (JSON.stringify(next) === JSON.stringify(this.status.joinRequests ?? [])) return;
     this.update({ joinRequests: next });
+  }
+
+  /** Sync work running now; sign-out waits for it, or a late write (cursor, pulled items) would land after the wipe. */
+  private readonly syncWork = new Set<Promise<void>>();
+
+  private tracked(work: Promise<void>): Promise<void> {
+    this.syncWork.add(work);
+    return work.finally(() => this.syncWork.delete(work));
   }
 
   private canSync(): boolean {

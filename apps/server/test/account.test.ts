@@ -403,6 +403,41 @@ describe('AccountController (shared by desktop and Android)', () => {
     expect(phone.account.getStatus()).toMatchObject({ vault: 'ready', sync: { state: 'idle', pending: 0 } });
   });
 
+  it('sign-out waits for a sync in flight, so the next account pulls its whole history', async () => {
+    const phone = await app('race', 'Phone');
+    await phone.library.capture({ type: 'text', text: 'phone note' });
+    await phone.signIn();
+    let slowPulls = false;
+    const desk = await app('race', 'Desk', {
+      fetch: async (input, init) => {
+        // The pull is already on its way when sign-out starts, and answers only after the wipe.
+        if (slowPulls && String(input).includes('/v1/sync/pull')) await new Promise((r) => setTimeout(r, 600));
+        if (slowPulls && String(input).includes('/v1/auth/logout')) await new Promise((r) => setTimeout(r, 200));
+        return fetch(input, init);
+      },
+    });
+    await desk.signIn();
+    await phone.account.pairWithQr(await desk.account.pairingQr());
+    await desk.account.enrollment();
+    await desk.account.sync();
+    expect(desk.library.list().map((v) => v.preview)).toEqual(['phone note']);
+
+    // A sync still running when the person signs out must not write its cursor back after the wipe.
+    slowPulls = true;
+    const inFlight = desk.account.sync();
+    await vi.waitFor(() => expect(desk.account.getStatus().sync.state).toBe('syncing'));
+    await new Promise((r) => setTimeout(r, 100));
+    await desk.account.signOut();
+    await inFlight;
+    expect(await kvRepo(desk.db).get<number>('sync.cursor')).toBe(0);
+
+    await desk.signIn();
+    await phone.account.pairWithQr(await desk.account.pairingQr());
+    await desk.account.enrollment();
+    await desk.account.sync();
+    expect(desk.library.list().map((v) => v.preview)).toEqual(['phone note']);
+  });
+
   it('sign-out wipes this device only; another account then starts clean', async () => {
     const pc = await app('sam', 'PC');
     const { recoveryKey } = await pc.signIn();
