@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Check, Copy, Download, ExternalLink, Maximize, Pencil, QrCode, RefreshCw, Save, Scan, ScanText, Trash, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, Copy, Download, Ellipsis, ExternalLink, Maximize, Pencil, QrCode, RefreshCw, Save, Scan, ScanText, Trash, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ClipView } from '@clipply/sync-engine';
+import { withFlags } from '@clipply/sync-engine/flags';
 
 import { useClipply } from './client';
+import { useClipMenu } from './clipMenu';
 import { busyClick, useTouchGestures, zoomScroller } from './hooks';
 import { ActionSelect, IconButton, KIND_ICON, KIND_LABEL, Spinner } from './components';
 import { ImageEditor } from './imageEditor';
@@ -10,7 +12,7 @@ import { ImageExport } from './imageExport';
 import { decode } from './imageTools';
 import { ScanLanguagePicker, scanLanguages, useScanLanguage, type ScanLanguage } from './ocrLanguages';
 import { findQr, isWebLink } from './qr';
-import { formatBytes, formatRelative } from './time';
+import { formatBytes, formatDeletesIn, formatRelative } from './time';
 import { AUTO_PREVIEW_BYTES, FilePreview, PreviewGate, previewKind } from './filePreview';
 import { RichText } from './richText';
 import { TRANSFORMS, type TextTransform } from './transforms';
@@ -29,7 +31,9 @@ const pillClass = 'flex items-center gap-1.5 rounded-lg px-3 py-1.5 ring-1 ring-
 /** `onPick`: after the edited image is copied to paste somewhere (Copy & close), e.g. to hide the desktop window. */
 export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item: ClipView; onClose: () => void; deviceName?: string | undefined; action?: 'scan' | undefined; onPick?: (() => void) | undefined }) {
   const client = useClipply();
-  const { meta } = item;
+  // `item` is as it was when opened; changes made here show here.
+  const [meta, setMeta] = useState(item.meta);
+  const menu = useClipMenu({ ...item, meta }, [], (flags) => setMeta((m) => withFlags(m, flags)));
   const [body, setBody] = useState<Uint8Array | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -42,7 +46,8 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
   // The image editor has its own Escape (and asks before throwing edits away).
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(editing);
-  editingRef.current = editing;
+  // The menu closes itself on Escape as well.
+  editingRef.current = editing || menu.isOpen;
 
   useEffect(() => {
     if (!load) return;
@@ -80,6 +85,8 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
     formatBytes(meta.size),
     meta.mime.split(';')[0],
     formatRelative(meta.createdAt, now) + (deviceName ? `, from ${deviceName}` : ''),
+    ...(meta.snippet ? ['snippet'] : []),
+    ...(meta.expiresAt !== undefined ? [formatDeletesIn(meta.expiresAt, now).toLowerCase()] : []),
     ...(meta.editedAt ? [`edited ${formatRelative(meta.editedAt, now)}`] : []),
   ];
   const actions = [
@@ -113,6 +120,7 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
             <p className="truncate text-base font-medium text-ink">{meta.title ?? (meta.kind === 'file' ? meta.file?.name : null) ?? KIND_LABEL[meta.kind]}</p>
             <p className="line-clamp-2 text-xs break-words text-muted">{details.join(' · ')}</p>
           </div>
+          <IconButton icon={Ellipsis} label="More" onClick={menu.open} />
           <button ref={closeRef} type="button" aria-label="Close" title="Close" onClick={onClose} className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-ink/6 hover:text-ink">
             <X aria-hidden className="size-5" />
           </button>
@@ -169,6 +177,7 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
               </button>
             ))}
         </footer>}
+        {menu.element}
       </div>
     </div>
   );

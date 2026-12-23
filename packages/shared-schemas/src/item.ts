@@ -31,6 +31,13 @@ export const ItemMeta = z.object({
   file: z.object({ name: z.string().max(255) }).optional(),
   /** Start of the text recognized in an image ('' = none found), trimmed to fit the meta budget; all of it is `EncryptedItem.ocr`. */
   ocr: z.string().max(1500).optional(),
+  /**
+   * Text saved to use again: listed apart from history and never cleaned up. Always a favorite too, so an app
+   * from before snippets (which drops this field when it edits the clip) still keeps it.
+   */
+  snippet: z.boolean().optional(),
+  /** The clip deletes itself at this time. Every device running Clipply does it; the server cannot read this. */
+  expiresAt: Millis.optional(),
 });
 export type ItemMeta = z.infer<typeof ItemMeta>;
 

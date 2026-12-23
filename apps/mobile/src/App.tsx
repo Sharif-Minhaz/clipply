@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { ClipboardPaste, Clipboard, Images, Laptop, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, ClipList, ClipplyProvider, DevicesPanel, FirstRunServerPrompt, friendlyError, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { AddClip, ClipList, ClipplyProvider, DevicesPanel, FirstRunServerPrompt, friendlyError, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, Segmented, SyncButton, TEXT_KINDS, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -13,7 +13,7 @@ import { SettingsScreen } from './screens/SettingsScreen';
 type Tab = 'clipboard' | 'favorites' | 'media' | 'devices' | 'settings';
 const TABS: Array<{ tab: Tab; label: string; icon: typeof Clipboard }> = [
   { tab: 'clipboard', label: 'Clipboard', icon: Clipboard },
-  { tab: 'favorites', label: 'Favorites', icon: Star },
+  { tab: 'favorites', label: 'Saved', icon: Star },
   { tab: 'media', label: 'Media', icon: Images },
   { tab: 'devices', label: 'Devices', icon: Laptop },
   { tab: 'settings', label: 'Settings', icon: SettingsIcon },
@@ -57,8 +57,8 @@ function Shell({ rt }: { rt: Runtime }) {
         {tab !== 'devices' && (
           <div className="px-4 pt-4 empty:hidden"><JoinRequestBanner account={rt.account} onReview={() => setTab('devices')} /></div>
         )}
-        {tab === 'clipboard' && <History rt={rt} tab={0} base={{}} empty="Nothing saved yet. Tap + then Save clipboard to save what you copied, share text or files to Clipply, or use the Clipply tile in Quick Settings." />}
-        {tab === 'favorites' && <History rt={rt} tab={1} base={{ favorite: true }} empty="Star a clip to keep it here for quick access." />}
+        {tab === 'clipboard' && <History rt={rt} tab={0} base={{ snippet: false }} home empty="Nothing saved yet. Tap + then Save clipboard to save what you copied, share text or files to Clipply, or use the Clipply tile in Quick Settings." />}
+        {tab === 'favorites' && <Saved rt={rt} />}
         {tab === 'media' && <History rt={rt} tab={2} base={{ kinds: MEDIA_KINDS }} grid empty="No images or files yet. Share an image or file to Clipply, or take a screenshot." />}
         {tab === 'devices' && <Page title="Devices"><DevicesPanel account={rt.account} /></Page>}
         {tab === 'settings' && <SettingsScreen rt={rt} />}
@@ -87,7 +87,17 @@ function Shell({ rt }: { rt: Runtime }) {
   );
 }
 
-function History({ rt, tab, base, empty, grid }: { rt: Runtime; tab: number; base: ListFilter; empty: string; grid?: boolean }) {
+/** Favorites and snippets share a tab: a sixth would leave no room for the labels. */
+function Saved({ rt }: { rt: Runtime }) {
+  const [show, setShow] = useState<'favorites' | 'snippets'>('favorites');
+  const top = <Segmented label="Saved clips" value={show} onChange={setShow} options={[{ value: 'favorites', label: 'Favorites' }, { value: 'snippets', label: 'Snippets' }]} />;
+  return show === 'favorites'
+    ? <History key="favorites" rt={rt} tab={1} top={top} base={{ favorite: true, snippet: false }} empty="Star a clip to keep it here for quick access." />
+    : <History key="snippets" rt={rt} tab={1} top={top} base={{ snippet: true }} empty="Save text you use often, such as an address or a reply. Tap + to add one, or choose Save as snippet in the menu of any text clip." />;
+}
+
+/** `home`: the main list, with update notices and every way to add. `top` sits above the list. */
+function History({ rt, tab, base, empty, grid, home, top }: { rt: Runtime; tab: number; base: ListFilter; empty: string; grid?: boolean; home?: boolean; top?: ReactNode }) {
   const [query, setQuery] = useState('');
   const [kinds, setKinds] = useState<ClipKind[]>([]);
   const [open, setOpen] = useState<{ item: ClipView; action: 'scan' | undefined } | null>(null);
@@ -113,18 +123,20 @@ function History({ rt, tab, base, empty, grid }: { rt: Runtime; tab: number; bas
         </div>
       }
       query={query} onQuery={setQuery} kinds={kinds} onKinds={setKinds} action={<SyncButton account={rt.account} />}
-      {...(base.kinds ? { kindOptions: base.kinds } : {})}
+      {...(base.snippet ? { kindOptions: [...TEXT_KINDS] } : base.kinds ? { kindOptions: base.kinds } : {})}
     />
     <div className="space-y-2 px-4 pt-2 pb-20">
-      {Object.keys(base).length === 0 && <UpdateNotice client={rt.updates} />}
+      {top}
+      {home && <UpdateNotice client={rt.updates} />}
       <ClipList filter={filter} onOpen={(item, action) => setOpen({ item, action })} emptyText={empty} deviceNames={deviceNames} layout={grid ? 'grid' : 'list'} pageSize={50} censor={rt.settings().censorScreenshots} />
     </div>
       {open && <ItemViewer item={open.item} deviceName={deviceNames[open.item.meta.originDeviceId]} action={open.action} onClose={() => setOpen(null)} />}
-      {Object.keys(base).length === 0 && (
+      {(home || base.snippet) && (
         <AddClip
           dial
+          snippet={!!base.snippet}
           className="fixed right-4 bottom-[calc(var(--tabbar)+0.875rem)] z-20"
-          actions={[{ icon: ClipboardPaste, label: 'Save clipboard', onClick: saveClipboard }]}
+          actions={home ? [{ icon: ClipboardPaste, label: 'Save clipboard', onClick: saveClipboard }] : []}
         />
       )}
       {toast && <p role="status" className="fixed inset-x-4 bottom-[calc(var(--tabbar)+5rem)] rounded-xl bg-frame px-4 py-3 text-center text-sm text-frame-ink shadow-float">{toast}</p>}

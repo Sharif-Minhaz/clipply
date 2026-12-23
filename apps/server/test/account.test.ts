@@ -486,6 +486,62 @@ describe('AccountController (shared by desktop and Android)', () => {
     expect((await pc.account.api.pull(0)).changes).toHaveLength(1);
   });
 
+  it('renames the account: everything keeps working, the other devices learn it, and it is the name to sign in with', async () => {
+    h.clock.now += 61_000; // past the sign-in rate limit window
+    const desk = await app('old-name', 'Desk');
+    await desk.signIn();
+    const phone = await app('old-name', 'Phone');
+    await phone.signIn();
+    const other = await app('somebody', 'Other');
+    await other.signIn();
+
+    // A waiting device cannot rename, and a taken name is refused in any case and spacing.
+    await expect(phone.account.renameAccount('mine now')).rejects.toThrow('device_not_authorized');
+    await expect(desk.account.renameAccount(' SomeBody ')).rejects.toThrow('account_name_in_use');
+    expect(desk.account.getStatus().accountName).toBe('old-name');
+
+    await desk.account.renameAccount(' New Name ');
+    expect(desk.account.getStatus()).toMatchObject({ signedIn: true, accountName: 'New Name', vault: 'ready' });
+    expect(desk.session()!.name).toBe('New Name');
+    await desk.library.capture({ type: 'text', text: 'after the rename' });
+    await desk.account.sync();
+    expect(desk.account.getStatus().sync).toMatchObject({ state: 'idle', pending: 0 });
+
+    h.clock.now += 16 * 60_000;
+    await phone.account.devices();
+    expect(phone.account.getStatus().accountName).toBe('New Name');
+
+    const { password } = await credentialsFor(h, 'somebody') as { password: string };
+    const tablet = await app('x', 'Tablet');
+    await expect(tablet.account.signIn({ name: 'old-name', password, create: false })).rejects.toThrow('unknown_account');
+    await tablet.account.signIn({ name: 'new name', password, create: false });
+    expect(tablet.account.getStatus().accountName).toBe('New Name');
+  });
+
+  it('shows which devices are active: any request counts, for a few minutes', async () => {
+    h.clock.now += 61_000; // past the sign-in rate limit window
+    const desk = await app('active-now', 'Desk');
+    await desk.signIn();
+    const phone = await app('active-now', 'Phone');
+    await phone.signIn();
+    const active = async () => Object.fromEntries((await desk.account.devices()).map((d) => [d.name, d.active]));
+    expect(await active()).toEqual({ Desk: true, Phone: true });
+
+    const phoneSeen = h.clock.now;
+    h.clock.now += 3 * 60_000;
+    expect(await active()).toEqual({ Desk: true, Phone: false });
+    expect((await desk.account.devices()).find((d) => d.name === 'Phone')?.lastSeenAt).toBe(phoneSeen);
+
+    // What the scheduler asks every minute, with nothing to sync.
+    await phone.account.api.vaultState();
+    expect(await active()).toEqual({ Desk: true, Phone: true });
+
+    // A removed device was just here, but it is not active.
+    const phoneId = (await desk.account.devices()).find((d) => d.name === 'Phone')!.id;
+    await desk.account.revoke(phoneId);
+    expect(await active()).toEqual({ Desk: true, Phone: false });
+  });
+
   describe('launched without network', () => {
     // Past the sign-in rate limit window.
     beforeEach(() => void (h.clock.now += 61_000));

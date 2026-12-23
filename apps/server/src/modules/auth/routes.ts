@@ -1,9 +1,10 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { JoinSignInRequest, PasswordSignInRequest, RefreshRequest, type AuthResponse, type Device, type RegisterDeviceRequest } from '@clipply/shared-schemas';
+import { JoinSignInRequest, PasswordSignInRequest, RefreshRequest, RenameAccountRequest, type AuthResponse, type Device, type RegisterDeviceRequest } from '@clipply/shared-schemas';
 
 import { isDuplicate, type DeviceDoc, type Store, type UserDoc } from '../../db';
 import { HttpError, parse } from '../../errors';
+import { requireAuth, requireAuthorizedDevice } from '../../middleware/auth';
 import { findJoinCode, nameKey, spendJoinCode } from './joinCodes';
 import { createSession, hash, revokeSessionByToken, rotateSession, signAccessToken } from './tokens';
 
@@ -79,6 +80,21 @@ const isCurrentAccount = (user: UserDoc | null): user is UserDoc => !!user?.name
 /** Compared as hashes, so neither the time taken nor the length gives the password away. */
 const samePassword = (given: string, expected: string): boolean =>
   timingSafeEqual(createHash('sha256').update(given).digest(), createHash('sha256').update(expected).digest());
+
+/** The signed-in account itself. Renaming changes only what people see and type to sign in; sessions, devices and keys go by id. */
+export function accountRoutes(store: Store): Router {
+  const r = Router();
+  r.patch('/', requireAuthorizedDevice, async (req, res) => {
+    const { userId } = requireAuth(req);
+    const { name } = parse(RenameAccountRequest, req.body);
+    const { matchedCount } = await store.c.users.updateOne({ _id: userId }, { $set: { name, nameKey: nameKey(name) } }).catch((error: unknown) => {
+      throw isDuplicate(error) ? new HttpError(409, 'account_name_in_use') : error;
+    });
+    if (!matchedCount) throw new HttpError(401, 'unknown_user');
+    res.json({ id: userId, name });
+  });
+  return r;
+}
 
 export function authRoutes(d: AuthDeps): Router {
   const r = Router();

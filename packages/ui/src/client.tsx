@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import type { ClipKind, OcrLanguage } from '@clipply/shared-schemas';
-import type { ClipPage, ClipView, LinkPreview, ListFilter, ManualInput, StorageStats } from '@clipply/sync-engine';
+import type { ClipFlags, ClipPage, ClipView, LinkPreview, ListFilter, ManualInput, StorageStats } from '@clipply/sync-engine';
 
 import type { ImageType } from './imageTools';
 import { optimistic } from './optimistic';
@@ -27,6 +27,11 @@ export interface ClipplyClient {
   copy(id: string): Promise<void>;
   /** Writes plain text to the OS clipboard (joined clips, recognized text); it is not captured again. */
   copyText(text: string): Promise<void>;
+  /**
+   * Puts these text clips on the OS clipboard one at a time, in this order; the first right away. Resolves with a
+   * sentence for the person: how to get the next one here.
+   */
+  pasteInOrder(ids: readonly string[]): Promise<string>;
   /** The image types `copyImage` takes: those other apps can paste from this platform's clipboard. */
   readonly copyImageTypes: readonly ImageType[];
   /** Writes an image the UI made (edited or converted) to the OS clipboard; it is not captured again. */
@@ -46,7 +51,7 @@ export interface ClipplyClient {
   saveFile(id: string): Promise<boolean>;
   /** Saves bytes the UI made (an exported image) to a file the user picks, `name` suggested; false when cancelled. */
   saveBytes(name: string, data: Uint8Array): Promise<boolean>;
-  setFlags(id: string, flags: { pinned?: boolean; favorite?: boolean; title?: string }): Promise<void>;
+  setFlags(id: string, flags: ClipFlags): Promise<void>;
   editText(id: string, text: string): Promise<void>;
   /** Adds text, an image or a file by hand. Works while clipboard watching is paused (explicit action). */
   add(input: ManualInput): Promise<{ duplicate: boolean }>;

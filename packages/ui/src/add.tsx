@@ -19,14 +19,14 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message.replac
 /**
  * The Add button (a floating + with `dial`): add a note, an image or a file by hand. Added items are encrypted and synced like
  * copied ones; files and images up to MAX_FILE_BYTES (large ones in chunks) reach the other devices.
- * `className` positions the wrapper.
+ * `className` positions the wrapper. `snippet`: it only writes snippets (the Snippets list).
  * `dial` shows the choices as a Material-style speed dial (phones); `actions` adds choices nearest the button.
  */
-export function AddClip({ className = '', dial = false, actions = [] }: { className?: string; dial?: boolean; actions?: AddAction[] }) {
+export function AddClip({ className = '', dial = false, actions = [], snippet = false }: { className?: string; dial?: boolean; actions?: AddAction[]; snippet?: boolean }) {
   const client = useClipply();
   const [menu, setMenu] = useState(false);
   // null = closed; otherwise the composer is open with this starting text (kept for a retry after a failed add).
-  const [writing, setWriting] = useState<string | null>(null);
+  const [writing, setWriting] = useState<Written | null>(null);
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null);
   const inputs = { image: useRef<HTMLInputElement>(null), file: useRef<HTMLInputElement>(null) };
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -75,7 +75,7 @@ export function AddClip({ className = '', dial = false, actions = [] }: { classN
 
   const choose = (what: 'text' | PickKind): void => {
     setMenu(false);
-    if (what === 'text') setWriting('');
+    if (what === 'text') setWriting({ text: '', title: '' });
     else inputs[what].current?.click();
   };
   const items: AddAction[] = [
@@ -110,11 +110,13 @@ export function AddClip({ className = '', dial = false, actions = [] }: { classN
           )}
           <button
             type="button"
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            aria-label={menu ? 'Close add menu' : actions.length ? 'Add to Clipply' : 'Add text, image or file'}
-            title="Add text, image or file"
-            onClick={() => setMenu((m) => !m)}
+            {...(snippet ? { 'aria-label': 'Add snippet', title: 'Add snippet' } : {
+              'aria-haspopup': 'menu',
+              'aria-expanded': menu,
+              'aria-label': menu ? 'Close add menu' : actions.length ? 'Add to Clipply' : 'Add text, image or file',
+              title: 'Add text, image or file',
+            })}
+            onClick={() => (snippet ? choose('text') : setMenu((m) => !m))}
             className={`relative flex items-center justify-center bg-brand text-white transition-colors hover:bg-brand-hover ${dial ? 'size-14 rounded-2xl shadow-float' : 'h-9 gap-1.5 rounded-lg pr-3.5 pl-2.5 text-sm font-medium'}`}
           >
             <Plus aria-hidden className={`${dial ? 'size-6' : 'size-4'} transition-transform ${menu ? 'rotate-45' : ''}`} />{!dial && 'Add'}
@@ -126,11 +128,13 @@ export function AddClip({ className = '', dial = false, actions = [] }: { classN
       {writing !== null && (
         <TextComposer
           initial={writing}
+          snippet={snippet}
           error={toast?.error ? toast.text : null}
           onCancel={() => setWriting(null)}
-          onSave={(text) => {
+          onSave={(written) => {
             setWriting(null);
-            void add({ type: 'text', text }).then((ok) => !ok && setWriting(text));
+            const { text, title } = written;
+            void add({ type: 'text', text, ...(title ? { title } : {}), ...(snippet ? { snippet } : {}) }).then((ok) => !ok && setWriting(written));
           }}
         />
       )}
@@ -161,8 +165,16 @@ function DialAction({ icon: Icon, label, onClick }: AddAction) {
   );
 }
 
-function TextComposer({ initial, error, onCancel, onSave }: { initial: string; error: string | null; onCancel: () => void; onSave: (text: string) => void }) {
-  const [text, setText] = useState(initial);
+interface Written {
+  text: string;
+  title: string;
+}
+
+function TextComposer({ initial, snippet, error, onCancel, onSave }: { initial: Written; snippet: boolean; error: string | null; onCancel: () => void; onSave: (written: Written) => void }) {
+  const [text, setText] = useState(initial.text);
+  const [title, setTitle] = useState(initial.title);
+  const label = snippet ? 'Add snippet' : 'Add text';
+  const save = (): void => onSave({ text, title: title.trim() });
   const ref = useRef<HTMLTextAreaElement>(null);
   const empty = text.trim() === '';
 
@@ -177,13 +189,14 @@ function TextComposer({ initial, error, onCancel, onSave }: { initial: string; e
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div role="dialog" aria-modal="true" aria-label="Add text" className="flex max-h-full w-full max-w-2xl flex-col rounded-2xl border border-line bg-surface shadow-float">
+      <div role="dialog" aria-modal="true" aria-label={label} className="flex max-h-full w-full max-w-2xl flex-col rounded-2xl border border-line bg-surface shadow-float">
         <header className="flex items-center border-b border-line px-4 py-3">
-          <span className="font-medium text-ink">Add text</span>
+          <span className="font-medium text-ink">{label}</span>
           <button type="button" aria-label="Close" title="Close" onClick={onCancel} className="ml-auto rounded px-2 py-1 text-muted hover:text-ink">
             <X aria-hidden className="size-4" />
           </button>
         </header>
+        {snippet && <input aria-label="Snippet name" placeholder="Name (optional), such as Home address" maxLength={64} value={title} onChange={(e) => setTitle(e.target.value)} className="border-b border-line bg-surface px-4 py-3 text-base font-medium text-ink placeholder:font-normal placeholder:text-muted focus:outline-none" />}
         <textarea
           ref={ref}
           aria-label="Text to add"
@@ -191,7 +204,7 @@ function TextComposer({ initial, error, onCancel, onSave }: { initial: string; e
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !empty) onSave(text);
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !empty) save();
           }}
           className="h-[40vh] min-h-32 resize-none bg-surface p-4 text-base text-ink placeholder:text-muted focus:outline-none"
         />
@@ -205,7 +218,7 @@ function TextComposer({ initial, error, onCancel, onSave }: { initial: string; e
           <button
             type="button"
             disabled={empty}
-            onClick={() => onSave(text)}
+            onClick={save}
             className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-50"
           >
             Add

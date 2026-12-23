@@ -14,11 +14,19 @@ export const isPng = (b: Uint8Array): boolean => b.length > 8 && b[0] === 0x89 &
 /** What the main process writes to the OS clipboard (Electron does the actual write). */
 export type ClipboardWrite = { text: string; html?: string } | { png: Uint8Array };
 
+/** Clip `n` of `total` in a paste queue is on the clipboard. */
+export interface QueueStep {
+  n: number;
+  total: number;
+}
+
 export interface CoreDeps {
   db: SqlDb;
   library: ClipLibrary;
   provider: ClipboardProvider;
   writeClipboard: (data: ClipboardWrite) => Promise<void>;
+  /** Writes text while another app has the focus (the paste queue); `writeClipboard` when left out. */
+  writeUnfocused?: (text: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   /** Native save dialog; null when cancelled. */
   chooseSavePath?: (defaultName: string) => Promise<string | null>;
@@ -57,9 +65,13 @@ function captureKey(input: CaptureInput): string | null {
 export class DesktopCore {
   private settingsValue: Settings | null = null;
   private retentionTimer: ReturnType<typeof setInterval> | null = null;
+  private stopExpiry: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   /** Digest of what `copy`/`copyText` just put on the clipboard (never the content), so it is not captured again. */
   private ownWrite: { key: string; at: number } | null = null;
+
+  /** Clips waiting to be pasted in order: ids only, read when their turn comes. */
+  private queue: { ids: readonly string[]; at: number } | null = null;
 
   constructor(private readonly deps: CoreDeps) {
     deps.provider.onClipboardChanged((input) => void this.capture(input, 'clipboard'));
@@ -76,10 +88,12 @@ export class DesktopCore {
     await this.applySettings();
     await this.runRetention();
     this.retentionTimer = setInterval(() => void this.runRetention(), 6 * 3_600_000);
+    this.stopExpiry = this.deps.library.watchExpiry((error) => this.deps.log.error('deleting expired clips failed', { error }));
   }
 
   async stop(): Promise<void> {
     if (this.retentionTimer) clearInterval(this.retentionTimer);
+    this.stopExpiry?.();
     await this.deps.provider.stop();
   }
 
@@ -117,17 +131,49 @@ export class DesktopCore {
    */
   async add(input: ManualInput): Promise<{ duplicate: boolean }> {
     let capture: CaptureInput;
-    if (input.type === 'text') capture = { type: 'text', text: input.text };
-    else {
+    if (input.type === 'text') {
+      const res = await this.deps.library.addText(input);
+      return this.added(res, 'text');
+    } else {
       const decoded = input.type === 'image' ? (this.deps.decodeImage?.(input.data) ?? null) : null;
       capture = decoded
         ? { type: 'image', mime: input.mime, data: input.data, pixels: decoded.pixels, thumb: decoded.thumb }
         : { type: 'file', mime: input.mime, data: input.data, name: input.name };
     }
-    const res = await this.deps.library.capture(capture);
+    return this.added(await this.deps.library.capture(capture), capture.type);
+  }
+
+  private added(res: { id: string; duplicate: boolean } | null, kind: string): { duplicate: boolean } {
     if (!res) throw new Error('nothing to add: the text is empty');
-    this.deps.log.info('added by hand', { id: res.id, kind: capture.type, duplicate: res.duplicate });
+    this.deps.log.info('added by hand', { id: res.id, kind, duplicate: res.duplicate });
     return { duplicate: res.duplicate };
+  }
+
+  /** Starts a paste queue with these text clips and puts the first on the clipboard. */
+  async pasteInOrder(ids: readonly string[]): Promise<QueueStep | null> {
+    this.queue = { ids: [...ids], at: 0 };
+    return this.nextInQueue();
+  }
+
+  /** Puts the next waiting clip on the clipboard; null when none is left. Clips deleted meanwhile are passed over. */
+  async nextInQueue(): Promise<QueueStep | null> {
+    const q = this.queue;
+    if (!q) return null;
+    while (q.at < q.ids.length) {
+      const id = q.ids[q.at++]!;
+      if (!this.deps.library.get(id)) continue;
+      if (q.at >= q.ids.length) this.queue = null;
+      const text = await this.deps.library.plainText(id);
+      await this.writeOwn({ text }, this.deps.writeUnfocused ? () => this.deps.writeUnfocused!(text) : undefined);
+      return { n: q.at, total: q.ids.length };
+    }
+    this.queue = null;
+    return null;
+  }
+
+  /** How many clips are still waiting. */
+  get queued(): number {
+    return this.queue ? this.queue.ids.length - this.queue.at : 0;
   }
 
   /** Copies an item back to the OS clipboard and tells the provider so it is not re-captured. */
@@ -160,11 +206,11 @@ export class DesktopCore {
    * helper reads, and an image copied back (re-encoded as PNG) can hash differently from its item
    * (a phone hashes RGBA, the desktop BGRA), so it would land as a duplicate.
    */
-  private async writeOwn(data: ClipboardWrite): Promise<void> {
+  private async writeOwn(data: ClipboardWrite, write = () => this.deps.writeClipboard(data)): Promise<void> {
     const pixels = 'png' in data ? this.deps.decodeImage?.(data.png)?.pixels : undefined;
     const key = 'png' in data ? (pixels ? imageKey(pixels) : null) : textKey(data.text);
     this.ownWrite = key ? { key, at: this.now() } : null;
-    await this.deps.writeClipboard(data);
+    await write();
     await this.deps.provider.markCurrentAsSeen();
   }
 

@@ -17,6 +17,9 @@ export function formatRelative(time: number, now: number, locale?: string): stri
   return 'just now';
 }
 
+export const formatDeletesIn = (expiresAt: number, now: number): string =>
+  expiresAt - now < 60_000 ? 'Deletes in under a minute' : `Deletes ${formatRelative(expiresAt, now)}`;
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

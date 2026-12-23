@@ -125,6 +125,104 @@ describe('ClipLibrary', () => {
     await expect(lib.readBody(synced.id)).rejects.toThrow(ItemNotFoundError);
   });
 
+  const add = async (text: string): Promise<string> => (await lib.capture({ type: 'text', text }))!.id;
+
+  it('names clips, finds them by name, and takes the name away again', async () => {
+    const id = await add('Passw0rd-guest');
+    await lib.setFlags(id, { title: '  Office Wi-Fi ' });
+    expect(lib.list({ query: 'wi-fi' }).map((v) => v.meta.title)).toEqual(['Office Wi-Fi']);
+    await lib.setFlags(id, { title: ' ' });
+    expect(lib.get(id)!.meta).not.toHaveProperty('title');
+    expect(lib.list({ query: 'wi-fi' })).toHaveLength(0);
+  });
+
+  it('keeps snippets apart from history, through clearing, retention and a backup', async () => {
+    const id = await add('Kind regards');
+    const other = await add('something copied');
+    await lib.setFlags(id, { expiresAt: 9_999_999 });
+    await lib.setFlags(id, { snippet: true, title: 'Sign-off' });
+    // An app that does not know snippets keeps it as a favorite; a snippet never deletes itself.
+    expect(lib.get(id)!.meta).toMatchObject({ snippet: true, favorite: true });
+    expect(lib.get(id)!.meta).not.toHaveProperty('expiresAt');
+    await lib.setFlags(id, { favorite: false });
+    expect(lib.get(id)!.meta.favorite).toBe(true);
+    expect(lib.list({ snippet: true }).map((v) => v.id)).toEqual([id]);
+    expect(lib.list({ snippet: false }).map((v) => v.id)).toEqual([other]);
+
+    const { data } = await exportBackup(lib, 'correct horse battery');
+    clock = 1e9;
+    await lib.applyRetention(1);
+    await lib.clear();
+    expect(lib.list().map((v) => v.id)).toEqual([id]);
+    await lib.remove([id]);
+    await importBackup(lib, data, 'correct horse battery');
+    expect(lib.list({ snippet: true })[0]).toMatchObject({ preview: 'Kind regards', meta: { title: 'Sign-off', favorite: true } });
+
+    const [back] = lib.list({ snippet: true });
+    await lib.setFlags(back!.id, { snippet: false });
+    expect(lib.list({ snippet: false }).map((v) => v.preview)).toContain('Kind regards');
+    const image = await lib.capture({ type: 'image', mime: 'image/png', data: new Uint8Array([1, 2, 3]) });
+    await expect(lib.setFlags(image!.id, { snippet: true })).rejects.toThrow('only text');
+  });
+
+  it('deletes a clip when its time is up, hides it from that moment, and leaves it out of backups', async () => {
+    const id = await add('code 493 201');
+    const kept = await add('kept');
+    await lib.setFlags(id, { expiresAt: 5_000, favorite: true });
+    const { count } = await exportBackup(lib, 'correct horse battery');
+    expect(count).toBe(1);
+    expect(await lib.removeExpired()).toBe(0);
+    clock = 5_000;
+    expect(lib.list().map((v) => v.id)).toEqual([kept]);
+    expect(await lib.removeExpired()).toBe(1);
+    expect(lib.get(id)).toBeUndefined();
+
+    const again = await add('second code');
+    await lib.setFlags(again, { expiresAt: 6_000 });
+    await lib.setFlags(again, { expiresAt: null });
+    // Copied again before the sweep: a new copy, which stays.
+    const third = await add('third code');
+    await lib.setFlags(third, { expiresAt: 7_000 });
+    clock = 8_000;
+    expect((await lib.capture({ type: 'text', text: 'third code' }))!.id).toBe(third);
+    expect(await lib.removeExpired()).toBe(0);
+    expect(lib.list()).toHaveLength(3);
+  });
+
+  it('keeps a snippet and a deletion time set on another device when both changed the clip at once', async () => {
+    const other = new ClipLibrary({ db: openTestDb(), keyring: () => ring, deviceId: uuidv7(1), now: () => clock++ });
+    const otherDb = (other as unknown as { deps: { db: SqlDb } }).deps.db;
+    await migrate(otherDb);
+    const onServer = async (source: ClipLibrary, id: string, rev: number): Promise<ServerItem> => {
+      const r = (await source.row(id))!;
+      return { deleted: false, rev, seq: rev, updatedAt: 1, item: { id, encVersion: 1, keyEpoch: r.keyEpoch, dek: toB64(r.dek), meta: toB64(r.meta), body: toB64(r.body!) } };
+    };
+    for (const [text, flags] of [['address', { snippet: true }], ['code', { expiresAt: 9_000 }]] as const) {
+      const id = await add(text);
+      await lib.ackPush(id, (await outboxRepo(db).forItem(id))!.opId, 1, 1);
+      await other.applyRemote(await onServer(lib, id, 1));
+      await other.setFlags(id, flags);
+      await lib.setFlags(id, { title: 'mine', favorite: false });
+      expect(await lib.resolveConflict(id, (await outboxRepo(db).forItem(id))!.opId, await onServer(other, id, 2))).toBe('merged');
+      expect(lib.get(id)!.meta).toMatchObject({ ...flags, title: 'mine', favorite: 'snippet' in flags });
+    }
+  });
+
+  it('filters by the device a clip came from and by when it was copied', async () => {
+    const first = await add('early');
+    const other = new ClipLibrary({ db, keyring: () => ring, deviceId: uuidv7(1), now: () => clock++ });
+    clock = 50_000;
+    const { id: phone } = (await other.capture({ type: 'text', text: 'from the phone' }))!;
+    await lib.load();
+    const phoneId = lib.get(phone)!.meta.originDeviceId;
+    expect(lib.list({ deviceId: phoneId }).map((v) => v.id)).toEqual([phone]);
+    expect(lib.list({ deviceId: 'this' }).map((v) => v.id)).toEqual([first]);
+    const { createdAt } = lib.get(phone)!.meta;
+    expect(lib.list({ from: createdAt }).map((v) => v.id)).toEqual([phone]);
+    expect(lib.list({ to: createdAt }).map((v) => v.id)).toEqual([first]);
+    expect(lib.page({ deviceId: phoneId, to: createdAt }).total).toBe(0);
+  });
+
   it('applies retention but keeps pinned and favorite items', async () => {
     const old = (await lib.capture({ type: 'text', text: 'old' }))!;
     const keep = (await lib.capture({ type: 'text', text: 'keep' }))!;

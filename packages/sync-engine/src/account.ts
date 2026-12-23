@@ -47,6 +47,8 @@ export interface DeviceInfo {
   status: 'authorized' | 'pending' | 'revoked';
   lastSeenAt: number;
   lastSyncAt?: number;
+  /** Clipply is running there and reaching the server; absent when the server is too old to say. */
+  active?: boolean;
   isThisDevice: boolean;
 }
 
@@ -269,6 +271,14 @@ export class AccountController {
     this.approving.clear();
     this.status = { ...this.serverStatus(), signedIn: false, vault: 'none', sync: { state: 'off', pending: 0 } };
     this.emit();
+  }
+
+  /** Renames the account for every device; the others pick it up when they next renew their session (every 15 minutes). */
+  async renameAccount(input: string): Promise<void> {
+    const { name } = await this.api.renameAccount(parseTyped(AccountName, input, 'Enter the account name'));
+    // Stored by renewing, not by saving the session here: Android's upload worker may hold a newer token than this one.
+    await this.refreshSession();
+    if (this.session) this.update({ accountName: name });
   }
 
   /** A one-time code (15 minutes) for a new device to sign in to this account; it then waits for approval as usual. */
@@ -580,6 +590,7 @@ export class AccountController {
     return devices.map((x) => ({
       id: x.id, name: x.name, platform: x.platform, status: x.status, lastSeenAt: x.lastSeenAt,
       ...(x.lastSyncAt !== undefined ? { lastSyncAt: x.lastSyncAt } : {}),
+      ...(x.active !== undefined ? { active: x.active } : {}),
       isThisDevice: x.id === this.identity.deviceId,
     }));
   }
@@ -799,9 +810,11 @@ export class AccountController {
         if (this.d.renewSession) this.session = await this.d.renewSession(this.session);
         else {
           const auth = await this.api.refresh({ refreshToken: this.session.refreshToken });
-          this.session = { ...this.session, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
+          this.session = { ...this.session, name: auth.user.name, refreshToken: auth.refreshToken, accessToken: auth.accessToken, accessExpiresAt: auth.accessExpiresAt };
           await this.d.saveSession(this.session);
         }
+        // Renamed on another device.
+        if (this.session.name !== this.status.accountName) this.update({ accountName: this.session.name });
         return true;
       } catch (error) {
         this.d.log.warn('session renewal failed', { error });

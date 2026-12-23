@@ -1,6 +1,8 @@
 import { useState, type ComponentType } from 'react';
 import { Monitor, Moon, Sun, type LucideProps } from 'lucide-react';
 
+import { Segmented } from './settings';
+
 export type ThemeChoice = 'light' | 'dark' | 'system';
 const KEY = 'clipply.theme';
 const CHOICES: Array<{ value: ThemeChoice; label: string; icon: ComponentType<LucideProps> }> = [
@@ -28,31 +30,18 @@ export function applyTheme(choice: ThemeChoice): void {
   }
 }
 
-/** Three equal segments with icons; spans the row on phones, sits beside its label on wider screens. */
 export function ThemeSwitcher() {
   const [choice, setChoice] = useState<ThemeChoice>(loadTheme);
   return (
-    <div role="radiogroup" aria-label="Appearance" className="grid w-full grid-cols-3 gap-0.5 rounded-xl border border-line bg-surface p-1 sm:w-auto">
-      {CHOICES.map((c) => {
-        const Icon = c.icon;
-        const on = choice === c.value;
-        return (
-          <button
-            key={c.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => {
-              setChoice(c.value);
-              applyTheme(c.value);
-            }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors ${on ? 'bg-raised font-medium text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
-          >
-            <Icon aria-hidden className={`size-4 ${on ? 'text-accent' : ''}`} />
-            {c.label}
-          </button>
-        );
-      })}
-    </div>
+    <Segmented
+      label="Appearance"
+      className="w-full sm:w-auto"
+      options={CHOICES}
+      value={choice}
+      onChange={(c) => {
+        setChoice(c);
+        applyTheme(c);
+      }}
+    />
   );
 }

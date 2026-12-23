@@ -17,7 +17,8 @@ Status: **Phase 3 implemented** (`apps/server`). Express 5 + MongoDB driver 7 + 
 | `POST /auth/join` | rate-limited per IP | A connected device's one-time join code + device registration → the same; the device waits for approval |
 | `POST /auth/refresh` | refresh token | Rotates the refresh token; the old one still works for 5 minutes (the answer may have been lost), after that replaying it revokes the session |
 | `POST /auth/logout` | refresh token | Revokes the session |
-| `GET /devices` | any device of the account | List devices |
+| `PATCH /account` | authorized device | Rename the account (`409 account_name_in_use`); it is also the name to sign in with |
+| `GET /devices` | any device of the account | List devices; `active` = made a request in the last 2.5 minutes |
 | `PATCH /devices/:id` | any device | Rename |
 | `POST /devices/:id/revoke` | authorized device (or self) | Revoke: status, sessions, envelope. The revoked row refuses re-registration under its id and is purged by TTL 30 days later (`revokedAt`) |
 | `GET /sync/head` | authorized device | `{ seq, keyEpoch }` — cheap "anything new?" probe |
@@ -29,7 +30,7 @@ Status: **Phase 3 implemented** (`apps/server`). Express 5 + MongoDB driver 7 + 
 | `GET /storage/download-url?itemId` | authorized device | 10-minute signed private download URL, owner-checked |
 | `GET /internal/gc` | `Bearer $CRON_SECRET` | Daily cleanup (Vercel cron) |
 
-Device authorization: the account's **first** device is authorized at sign-in; every later device is `pending` and gets 403 `device_not_authorized` on sync/items/storage until enrolled (Phase 4). Device status is re-read on every request, so revocation is immediate.
+Device authorization: the account's **first** device is authorized at sign-in; every later device is `pending` and gets 403 `device_not_authorized` on sync/items/storage until enrolled (Phase 4). Device status is re-read on every request, so revocation is immediate; the same step records `lastSeenAt` (at most once per 30 s per device).
 
 ## Collections and indexes
 

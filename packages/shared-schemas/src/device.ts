@@ -38,6 +38,8 @@ export const Device = RegisterDeviceRequest.extend({
   createdAt: Millis,
   lastSeenAt: Millis,
   lastSyncAt: Millis.optional(),
+  /** Device lists only: it reached the server in the last few minutes, by the server's clock. Absent from older servers. */
+  active: z.boolean().optional(),
   /** A waiting device that scanned the caller's pairing QR: its proof, for the caller only. */
   pairingProof: Key32.optional(),
 });

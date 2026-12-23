@@ -6,6 +6,9 @@ export interface TrayActions {
   toggleWindow: () => void;
   showWindow: () => void;
   setMonitoring: (on: boolean) => void;
+  /** Clips left in the paste queue, and the way to them where no shortcut is available. */
+  queued: () => number;
+  nextClip: () => void;
   quit: () => void;
 }
 
@@ -21,6 +24,7 @@ export function createTray(a: TrayActions): { refresh(): void; destroy(): void }
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: 'Show Clipply', click: a.showWindow },
+        ...(a.queued() > 0 ? [{ label: `Copy next clip (${a.queued()} left)`, click: a.nextClip }] : []),
         { label: on ? 'Pause monitoring' : 'Resume monitoring', click: () => a.setMonitoring(!on) },
         { type: 'separator' },
         { label: 'Quit', click: a.quit },

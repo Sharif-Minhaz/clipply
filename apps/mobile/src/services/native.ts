@@ -32,6 +32,9 @@ export interface ClipplyNativePlugin {
   /** On-device OCR of an image (base64); Latin script only, see ocr.ts for the others. */
   recognizeText(o: { data: string }): Promise<{ text: string }>;
   writeClipboardImage(o: { data: string; mime: string }): Promise<void>;
+  /** Paste in order: the first text now, the rest from a notification. `started: false`: notifications are not allowed. */
+  pasteQueueStart(o: { texts: string[] }): Promise<{ started: boolean }>;
+  pasteQueueStop(): Promise<void>;
   /** Renews the session under the lock the upload worker also takes; rejects with code `HTTP_<status>`. */
   renewSession(o: { refreshToken: string }): Promise<{ session: { userId: string; name: string; refreshToken: string; accessToken: string; accessExpiresAt: number } }>;
   /** Items captured while the WebView was not running (share sheet, text selection, tile, screenshots). */

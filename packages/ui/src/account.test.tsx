@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
@@ -25,6 +25,7 @@ function fake(initial: Partial<AccountStatus>, devices: DeviceInfo[] = []) {
       return { recoveryKey: KEY };
     }),
     signOut: vi.fn(async () => set({ signedIn: false })),
+    renameAccount: vi.fn(async (name: string) => set({ accountName: name })),
     joinCode: vi.fn(async () => ({ code: 'ABCDE-FGHJK-MNPQR-STVWX', expiresAt: Date.now() + 900_000 })),
     syncNow: vi.fn(async () => {}),
     enrollment: vi.fn(async () => ({ approverName: 'Laptop', code: '1234 5678 9012' })),
@@ -59,6 +60,54 @@ describe('DevicesPanel', () => {
     expect(await screen.findByText('Laptop')).toBeTruthy();
     expect(screen.queryByText('Old phone')).toBeNull();
     expect(screen.queryByText('Removed')).toBeNull();
+  });
+
+  it('labels the account and renames it; a refused name keeps the form open', async () => {
+    const user = userEvent.setup();
+    const client = fake({ signedIn: true, accountName: 'Realme C25S', vault: 'ready', deviceStatus: 'authorized' });
+    render(<DevicesPanel account={client} />);
+    expect(await screen.findByRole('heading', { name: 'Account' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Rename account' }));
+    const field = screen.getByLabelText('Account name');
+    await user.clear(field);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.type(field, ' Home ');
+
+    vi.mocked(client.renameAccount).mockRejectedValueOnce(new Error('PATCH /v1/account → 409: account_name_in_use'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('already has that name');
+    expect(screen.getByLabelText('Account name')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Home')).toBeTruthy();
+    expect(client.renameAccount).toHaveBeenLastCalledWith('Home');
+    expect(screen.queryByLabelText('Account name')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows which devices are active, keeps that current, and drops it when the server cannot be reached', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const ago = Date.now() - 2 * 3_600_000;
+      const laptop = dev({ id: 'a', name: 'Laptop', platform: 'ubuntu', isThisDevice: true, active: true });
+      const phone = dev({ id: 'b', name: 'Phone', lastSeenAt: ago, lastSyncAt: ago, active: false });
+      const client = fake({ signedIn: true, accountName: 'Sharif', vault: 'ready', deviceStatus: 'authorized' }, [laptop, phone]);
+      const devices = vi.spyOn(client, 'devices');
+      render(<DevicesPanel account={client} />);
+      expect(await screen.findAllByText('Active now')).toHaveLength(1);
+      expect(screen.getByText('Last active 2 hours ago')).toBeTruthy();
+
+      devices.mockResolvedValue([laptop, { ...phone, active: true, lastSeenAt: Date.now() }]);
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.getAllByText('Active now')).toHaveLength(2);
+
+      devices.mockRejectedValue(new Error('offline'));
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.queryByText('Active now')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('clears another account\'s leftovers only after confirmation, then signs in', async () => {
@@ -109,7 +158,6 @@ describe('DevicesPanel', () => {
     expect(client.confirmApproval).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: /Codes match, approve/ }));
     await waitFor(() => expect(client.confirmApproval).toHaveBeenCalledWith('new'));
-    expect(screen.getByText(/not whether it is online now/)).toBeTruthy();
   });
 
   it('shows the enrollment code on a pending device and accepts on confirmation', async () => {

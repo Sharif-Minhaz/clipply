@@ -7,6 +7,7 @@ import { CHUNK_BYTES, MAX_CONTENT_BYTES, MAX_FILE_BYTES, type ClipKind, type Enc
 
 import { chunkCount, type ChunkStore } from './chunks';
 import { classifyText, normalizeText, uuidv7 } from './content';
+import { isExpired, matchesFilter, TEXT_KINDS, withFlags, type ClipFlags, type ListFilter } from './flags';
 import { htmlToText } from './html';
 import { groupSimilarTexts, type TextEntry } from './similar';
 
@@ -29,7 +30,7 @@ export type CaptureInput =
  * get a thumbnail there, and an image the platform cannot decode is kept as a plain file.
  */
 export type ManualInput =
-  | { type: 'text'; text: string }
+  | { type: 'text'; text: string; title?: string; snippet?: boolean }
   | { type: 'image' | 'file'; name: string; mime: string; data: Uint8Array };
 
 /** Decrypted, display-ready item. Lives in memory only. */
@@ -46,6 +47,7 @@ export interface RestoreMeta {
   pinned: boolean;
   favorite: boolean;
   title?: string | undefined;
+  snippet?: boolean | undefined;
   /** All recognized text of an image. */
   ocr?: string | undefined;
 }
@@ -57,17 +59,6 @@ export interface StorageStats {
   /** Pinned or favorite: never removed by retention or clearing. */
   kept: number;
   byKind: Partial<Record<ClipKind, { count: number; bytes: number }>>;
-}
-
-export interface ListFilter {
-  kinds?: readonly ClipKind[];
-  pinned?: boolean;
-  /** Pinned is retired in the UI; a pinned item counts as a favorite. */
-  favorite?: boolean;
-  query?: string;
-  /** Pagination: skip this many matches (newest first), then return at most `limit`. */
-  offset?: number;
-  limit?: number;
 }
 
 /** One page of matches plus how many match in total. */
@@ -143,7 +134,6 @@ const FIRST_PAGE = 100;
 const FETCH_TEXT_BYTES = 2 * 1024 * 1024;
 /** Characters of large text the index may hold in memory; past that only the start of a text is searchable. */
 const LARGE_TEXT_BUDGET = 32 * 1024 * 1024;
-const TEXT_KINDS: ReadonlySet<ClipKind> = new Set(['text', 'url', 'code', 'html']);
 
 /** Which of several alike clips to keep: a favorite, else the newest. */
 const bestFirst = (a: ClipView, b: ClipView): number =>
@@ -366,6 +356,8 @@ export class ClipLibrary {
         }
         const { dek: existingDek, meta } = this.openRow(existing);
         const bumped: ItemMeta = { ...meta, createdAt: now };
+        // Copied again after it was due to delete itself (and before it was): a new clip, which stays.
+        if (isExpired(meta, now)) delete bumped.expiresAt;
         await this.save(db, { ...existing, meta: sealMeta(existingDek, existing.id, bumped), createdAt: now }, now);
         return { id: existing.id, duplicate: true };
       }
@@ -374,11 +366,12 @@ export class ClipLibrary {
       const ring = this.deps.keyring();
       const wrapped = wrapDek(ring, id, dek);
       const pinned = restore?.pinned ?? false;
-      const favorite = restore?.favorite ?? false;
+      const snippet = !!restore?.snippet && TEXT_KINDS.has(p.kind);
+      const favorite = snippet || (restore?.favorite ?? false);
       const meta: ItemMeta = {
         kind: p.kind, mime: p.mime, createdAt, originDeviceId: this.deps.deviceId, size: p.body.length,
         contentHash: hash, favorite, pinned, ...(p.fileName ? { file: { name: p.fileName } } : {}),
-        ...(restore?.title ? { title: restore.title } : {}),
+        ...(restore?.title ? { title: restore.title } : {}), ...(snippet ? { snippet } : {}),
         ...(ocr !== null ? { ocr: fitMetaOcr(ocr) } : {}),
       };
       await this.save(db, {
@@ -394,6 +387,21 @@ export class ClipLibrary {
     if (large && result.id !== id) await this.dropChunks([id]);
     await this.reindex(result.id);
     return result;
+  }
+
+  /** Text typed by hand, with its name, or as a snippet. Text already in history gets them too. */
+  async addText({ text, title, snippet }: Extract<ManualInput, { type: 'text' }>): Promise<{ id: string; duplicate: boolean } | null> {
+    const res = await this.capture({ type: 'text', text });
+    if (res && (title || snippet)) await this.setFlags(res.id, { ...(title ? { title } : {}), ...(snippet ? { snippet } : {}) });
+    return res;
+  }
+
+  /** A text clip as plain text, formatting dropped. */
+  async plainText(id: string): Promise<string> {
+    const kind = this.get(id)?.meta.kind;
+    if (!kind || !TEXT_KINDS.has(kind)) throw new TypeError('only text can be pasted in order');
+    const text = fromUtf8(await this.readBody(id));
+    return kind === 'html' ? htmlToText(text) : text;
   }
 
   /** Stores recognized text: all of it in the `ocr` part ('' too, so a scan that finds nothing replaces an older result), its start in the meta. */
@@ -450,11 +458,10 @@ export class ClipLibrary {
    */
   page(filter: ListFilter = {}): ClipPage {
     const q = filter.query?.trim().toLowerCase();
+    const now = this.now();
     const out: ClipView[] = [];
     for (const e of this.index.values()) {
-      if (filter.kinds && !filter.kinds.includes(e.meta.kind)) continue;
-      if (filter.pinned !== undefined && e.meta.pinned !== filter.pinned) continue;
-      if (filter.favorite !== undefined && (e.meta.favorite || e.meta.pinned) !== filter.favorite) continue;
+      if (!matchesFilter(e.meta, filter, now, this.deps.deviceId)) continue;
       if (q && !e.searchText.includes(q)) continue;
       out.push({ id: e.id, meta: e.meta, preview: e.preview, hasThumb: e.hasThumb });
     }
@@ -565,13 +572,12 @@ export class ClipLibrary {
     await this.reindex(id);
   }
 
-  async setFlags(id: string, flags: { pinned?: boolean; favorite?: boolean; title?: string }): Promise<void> {
+  async setFlags(id: string, flags: ClipFlags): Promise<void> {
     const now = this.now();
     await this.tx.transaction(async (db) => {
       const row = await this.requireRow(id, db);
       const { dek, meta } = this.openRow(row);
-      const defined = Object.fromEntries(Object.entries(flags).filter(([, v]) => v !== undefined));
-      const next: ItemMeta = { ...meta, ...defined };
+      const next = withFlags(meta, flags);
       await this.save(db, { ...row, meta: sealMeta(dek, id, next), pinned: next.pinned, favorite: next.favorite }, now);
     });
     await this.reindex(id);
@@ -879,8 +885,12 @@ export class ClipLibrary {
       const theirs = this.openRow(remote);
       if (mine.meta.contentHash === theirs.meta.contentHash) {
         const merged: ItemMeta = {
-          ...theirs.meta, pinned: mine.meta.pinned, favorite: mine.meta.favorite,
-          ...(mine.meta.title !== undefined ? { title: mine.meta.title } : {}),
+          ...withFlags(theirs.meta, {
+            pinned: mine.meta.pinned, favorite: mine.meta.favorite,
+            ...(mine.meta.title !== undefined ? { title: mine.meta.title } : {}),
+            ...(mine.meta.expiresAt !== undefined ? { expiresAt: mine.meta.expiresAt } : {}),
+            ...(mine.meta.snippet || theirs.meta.snippet ? { snippet: true } : {}),
+          }),
           ...(theirs.meta.ocr === undefined && mine.meta.ocr !== undefined ? { ocr: mine.meta.ocr } : {}),
         };
         await this.save(db, { ...remote, meta: sealMeta(theirs.dek, id, merged), pinned: merged.pinned, favorite: merged.favorite }, now);
@@ -993,6 +1003,22 @@ export class ClipLibrary {
     const ids = await itemRepo(this.deps.db).expiredIds(this.now() - maxAgeMs);
     if (ids.length > 0) await this.remove(ids);
     return ids.length;
+  }
+
+  /** Deletes the clips whose time is up, here and (synced) everywhere. Returns how many. */
+  async removeExpired(): Promise<number> {
+    const now = this.now();
+    const ids = [...this.index.values()].filter((e) => isExpired(e.meta, now)).map((e) => e.id);
+    if (ids.length > 0) await this.remove(ids);
+    return ids.length;
+  }
+
+  /** Runs `removeExpired` now and every `intervalMs` until stopped. Lists hide an expired clip at once either way. */
+  watchExpiry(onError: (error: unknown) => void, intervalMs = 10_000): () => void {
+    const sweep = (): void => void this.removeExpired().catch(onError);
+    sweep();
+    const timer = setInterval(sweep, intervalMs);
+    return () => clearInterval(timer);
   }
 
   private hash(p: Prepared): string {

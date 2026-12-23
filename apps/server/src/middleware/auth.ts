@@ -17,6 +17,9 @@ declare module 'express-serve-static-core' {
   }
 }
 
+/** `lastSeenAt` is written at most this often per device; requests come in bursts. */
+const SEEN_EVERY_MS = 30_000;
+
 export function auth(store: Store, secret: string, now: () => number) {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     const header = req.headers.authorization;
@@ -26,6 +29,10 @@ export function auth(store: Store, secret: string, now: () => number) {
     // Checked on every request so a revoked device loses access immediately, not at token expiry.
     const device = await store.c.devices.findOne({ _id: claims.deviceId, userId: claims.userId });
     if (!device || device.status === 'revoked') throw new HttpError(403, 'device_revoked');
+    // Awaited because serverless functions may freeze after responding; a failed write must not fail the request.
+    if (now() - device.lastSeenAt.getTime() >= SEEN_EVERY_MS) {
+      await store.c.devices.updateOne({ _id: device._id }, { $set: { lastSeenAt: new Date(now()) } }).catch(() => {});
+    }
     req.auth = { ...claims, device };
     next();
   };

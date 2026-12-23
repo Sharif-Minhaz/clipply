@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  AuthResponse, Device, DeviceList, JoinCodeResponse, DownloadUrlResponse, EnrollmentResponse, EnvelopeHistoryResponse, EnvelopeResponse, PullResponse, PushResponse,
+  AccountInfo, AuthResponse, Device, DeviceList, JoinCodeResponse, DownloadUrlResponse, EnrollmentResponse, EnvelopeHistoryResponse, EnvelopeResponse, PullResponse, PushResponse,
   RecoverResponse, ServerItem, SyncHead, UploadSignatureResponse, VaultStateResponse,
   type ClaimDeviceRequest, type ConfirmUploadRequest, type JoinCodeRequest, type JoinSignInRequest, type PasswordSignInRequest, type InitVaultRequest, type PairDeviceRequest, type PublishEnvelopesRequest, type PushRequest,
   type RecoverRequest, type RefreshRequest, type UploadSignatureRequest,
@@ -122,6 +122,7 @@ export function createApiClient(options: ApiClientOptions) {
     refresh: (body: RefreshRequest) => request('POST', '/v1/auth/refresh', AuthResponse, body, false),
     logout: (body: RefreshRequest) => request('POST', '/v1/auth/logout', NoContent, body, false),
 
+    renameAccount: (name: string) => request('PATCH', '/v1/account', AccountInfo, { name }),
     listDevices: () => request('GET', '/v1/devices', DeviceList),
     joinCode: (body: JoinCodeRequest = {}) => request('POST', '/v1/devices/join-code', JoinCodeResponse, body),
     renameDevice: (id: string, name: string) => request('PATCH', `/v1/devices/${encodeURIComponent(id)}`, Device, { name }),

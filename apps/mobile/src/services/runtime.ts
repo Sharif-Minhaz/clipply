@@ -104,6 +104,9 @@ export interface Runtime extends BackupActions {
   saveLog(): Promise<boolean>;
 }
 
+/** A paste queue is kept encrypted in one small file and crosses the bridge at once. */
+const MAX_QUEUE_CHARS = 500_000;
+
 export async function boot(): Promise<Runtime> {
   await initCrypto();
   const db = await openCapacitorDb();
@@ -316,6 +319,8 @@ export async function boot(): Promise<Runtime> {
     .then(() => (settings.retentionDays > 0 ? library.applyRetention(settings.retentionDays * 86_400_000) : 0))
     .catch((error: unknown) => log.warn('startup import failed', { error }));
   void accountReady.then(() => account.sync());
+  // The WebView's timers stop in the background; what came due meanwhile is hidden, and deleted right after.
+  library.watchExpiry((error) => log.warn('deleting expired clips failed', { error }));
 
   const previewer = new LinkPreviewer(previewGet);
   const client: ClipplyClient = {
@@ -349,6 +354,15 @@ export async function boot(): Promise<Runtime> {
       lastSelfWrite = text;
       await ClipplyNative.writeClipboardText({ text });
     },
+    pasteInOrder: async (ids) => {
+      const texts: string[] = [];
+      for (const id of ids) texts.push(await library.plainText(id));
+      if (texts.reduce((n, t) => n + t.length, 0) > MAX_QUEUE_CHARS) throw new Error('That is too much text to paste in order.');
+      const { started } = await ClipplyNative.pasteQueueStart({ texts });
+      if (!started) throw new Error('Allow notifications for Clipply first: that is where the next clip is offered.');
+      lastSelfWrite = texts[0]!;
+      return `1 of ${texts.length} copied. Paste it, then tap Next in the notification.`;
+    },
     // Android shares the image by content URI with its own type, so every format pastes as itself.
     copyImageTypes: IMAGE_FORMATS.map((f) => f.mime),
     copyImage: (data, mime) => ClipplyNative.writeClipboardImage({ data: bytesToB64(data), mime }),
@@ -380,7 +394,7 @@ export async function boot(): Promise<Runtime> {
     // An explicit action: not subject to the monitoring pause. An image the WebView cannot decode is kept as a file.
     add: async (input) => {
       let res;
-      if (input.type === 'text') res = await library.capture({ type: 'text', text: input.text });
+      if (input.type === 'text') res = await library.addText(input);
       else {
         const decoded = input.type === 'image' ? await decodeImage(input.data, input.mime, false) : null;
         res = await library.capture(
@@ -402,7 +416,11 @@ export async function boot(): Promise<Runtime> {
     onStatus: (cb) => account.onStatus(cb),
     signIn: (how) => account.signIn(how),
     joinCode: () => account.joinCode(),
-    signOut: () => account.signOut(),
+    signOut: async () => {
+      await ClipplyNative.pasteQueueStop();
+      await account.signOut();
+    },
+    renameAccount: (name) => account.renameAccount(name),
     syncNow: () => account.sync(),
     enrollment: () => account.enrollment(),
     acceptEnrollment: () => account.acceptEnrollment(),

@@ -41,6 +41,14 @@ Electron 45 downloads its binary on first use instead of at `npm install`. If `n
 ## Keyboard
 Opening the window focuses the search; Ctrl+F (or `/` outside a text field) focuses it any time, and the empty field shows the Ctrl F hint. ↓ moves from the search into the list, ↑/↓ move between clips (←/→ too in the Media grid), Enter/Space act on the focused clip. Enter in the search copies the first match. A copy started from the keyboard hides the window, so the previous app has focus again for pasting.
 
+## Paste in order
+
+Select text clips, then **Paste in order**: the first goes on the clipboard, and **Super+Shift+V** (Windows: Alt+Shift+N) or the tray's **Copy next clip** puts the next one there. No desktop tells an app that something was pasted, so Clipply cannot advance by itself.
+
+- The queue (`DesktopCore.pasteInOrder`, `nextInQueue`) holds clip ids in memory only. Clips deleted meanwhile are passed over, formatting is dropped, and nothing is captured again.
+- Clipply is in the background at that moment, where a Wayland client may not set the clipboard. The X11 helper process writes it instead (`HelperClipboardProvider.writeText`). Checked on 2026-12-23 in a headless GNOME Shell 46: with no window and no focus, GNOME's clipboard held each text.
+- On GNOME the shortcut is a second custom keybinding (`clipply-next`, runs `--next-clip`), added together with Super+V; packaged builds add it on start where Super+V is already set up.
+
 ## Background, tray, autostart, shortcuts
 
 - Window close hides; app keeps running in tray (Ubuntu ships the AppIndicator extension; vanilla GNOME has no tray — the app then stays reachable through the shortcut / launcher). Single-instance lock; `clipply --toggle` from a second instance shows/hides the window.

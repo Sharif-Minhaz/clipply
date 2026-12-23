@@ -36,7 +36,7 @@ object Sessions {
         if (stored.getString("refreshToken") != held) return stored
         val auth = Http.json("POST", "$api/v1/auth/refresh", JSONObject().put("refreshToken", held), null)
         val next = JSONObject()
-            .put("userId", stored.getString("userId")).put("name", stored.optString("name"))
+            .put("userId", stored.getString("userId")).put("name", auth.optJSONObject("user")?.optString("name") ?: stored.optString("name"))
             .put("refreshToken", auth.getString("refreshToken")).put("accessToken", auth.getString("accessToken"))
             .put("accessExpiresAt", auth.getLong("accessExpiresAt"))
         SecureStore.put(ctx, "session", next.toString())

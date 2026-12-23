@@ -10,6 +10,9 @@ import { toDevice } from '../auth/routes';
 
 const DeviceId = z.uuid();
 
+/** Running apps ask for news every 60 s; this leaves room for one lost request. */
+const ACTIVE_MS = 150_000;
+
 export function deviceRoutes(store: Store, now: () => number): Router {
   const r = Router();
 
@@ -27,7 +30,8 @@ export function deviceRoutes(store: Store, now: () => number): Router {
     // A waiting device that scanned this caller's pairing QR left its proof for the caller.
     const proofFor = (d: (typeof docs)[number]) =>
       d.status === 'pending' && d.enrollment?.approverId === deviceId && d.enrollment.proof ? { pairingProof: d.enrollment.proof } : {};
-    res.json({ devices: docs.map((d) => ({ ...toDevice(d), ...proofFor(d) })) });
+    const active = (d: (typeof docs)[number]): boolean => d.status !== 'revoked' && now() - d.lastSeenAt.getTime() < ACTIVE_MS;
+    res.json({ devices: docs.map((d) => ({ ...toDevice(d), active: active(d), ...proofFor(d) })) });
   });
 
   r.patch('/:id', async (req, res) => {

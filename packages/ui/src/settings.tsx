@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
+import type { LucideProps } from 'lucide-react';
 
 /** A screen of sections (Settings, Devices): its title, an optional note on the right, then the content. */
 export function Page({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -55,6 +56,36 @@ export function SwitchRow({ label, hint, checked, onChange }: { label: string; h
         <span aria-hidden className="absolute top-1 left-1 size-4 rounded-full bg-white transition-transform peer-checked:translate-x-4" />
       </span>
     </label>
+  );
+}
+
+/** One of a few choices, as equal segments. */
+export function Segmented<T extends string>({ label, options, value, onChange, className = '' }: {
+  label: string;
+  options: ReadonlyArray<{ value: T; label: string; icon?: ComponentType<LucideProps> }>;
+  value: T;
+  onChange: (value: T) => void;
+  className?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }} className={`grid gap-0.5 rounded-xl border border-line bg-surface p-1 ${className}`}>
+      {options.map(({ value: v, label: text, icon: Icon }) => {
+        const on = v === value;
+        return (
+          <button
+            key={v}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(v)}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm whitespace-nowrap transition-colors ${on ? 'bg-raised font-medium text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
+          >
+            {Icon && <Icon aria-hidden className={`size-4 ${on ? 'text-accent' : ''}`} />}
+            {text}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

@@ -35,6 +35,7 @@ export async function runClipboardHelper(): Promise<void> {
         if (m.t === 'start') await provider.start();
         else if (m.t === 'stop') await provider.stop();
         else if (m.t === 'seen') await provider.markCurrentAsSeen();
+        else if (m.t === 'write') await clipboard.writeText(m.input as string);
         else if (m.t === 'read') return send({ t: 'read', id: m.id!, input: strip(await provider.readCurrentClipboard()) });
         send({ t: m.t, id: m.id! });
       })().catch((error: unknown) => {

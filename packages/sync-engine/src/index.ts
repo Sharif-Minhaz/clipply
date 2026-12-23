@@ -1,6 +1,7 @@
 export * from './chunks';
 export * from './content';
 export * from './html';
+export * from './flags';
 export * from './library';
 export * from './vault';
 export * from './sync';

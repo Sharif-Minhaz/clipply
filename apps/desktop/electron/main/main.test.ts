@@ -312,6 +312,23 @@ describe('GNOME shortcut', () => {
   });
 });
 
+describe('GNOME shortcut for the paste queue', () => {
+  it('is added next to the first one, and found again', async () => {
+    const { CLIPPLY_NEXT_PATH, gnomeNextShortcutInstalled, installGnomeNextShortcut } = await import('./shortcuts/gnome');
+    const store = new Map([['org.gnome.settings-daemon.plugins.media-keys custom-keybindings', `['${CLIPPLY_PATH}']`]]);
+    const run = async ([verb, schema, key, value]: string[]): Promise<string> => {
+      if (verb === 'set') store.set(`${schema} ${key}`, value!);
+      const v = store.get(`${schema} ${key}`) ?? "''";
+      // As gsettings prints it: a string with single quotes inside comes back in double quotes.
+      return key === 'command' ? v.replace(/^'(.*)'$/, '"$1"').replaceAll("\\'", "'") : v;
+    };
+    expect(await gnomeNextShortcutInstalled(run)).toBe(false);
+    await installGnomeNextShortcut("'/opt/Clipply.AppImage' --next-clip", run);
+    expect(store.get('org.gnome.settings-daemon.plugins.media-keys custom-keybindings')).toBe(`['${CLIPPLY_PATH}', '${CLIPPLY_NEXT_PATH}']`);
+    expect(await gnomeNextShortcutInstalled(run)).toBe(true);
+  });
+});
+
 describe('GNOME shortcut status', () => {
   it('counts only a complete install with the current binding', async () => {
     const { gnomeShortcutInstalled } = await import('./shortcuts/gnome');
@@ -513,10 +530,46 @@ describe('DesktopCore + IPC', () => {
     const ipcMain: IpcMainLike = { handle: (c, l) => void handlers.set(c, l) };
     registerIpc({
       ipcMain, allowedOrigin: 'file://', core: () => core, library: () => library, log,
-      status: async () => ({}) as never, installShortcut: async () => {}, hideWindow: () => {}, resetVault: async () => {}, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
+      status: async () => ({}) as never, installShortcut: async () => {}, pasteInOrder: async (ids) => `queued ${ids.length}`, hideWindow: () => {}, resetVault: async () => {}, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
     });
     return { handlers, call: (channel: string, ...a: unknown[]) => handlers.get(channel)!({ senderFrame: { url: 'file:///app' } }, ...a) };
   }
+
+  it('hands out clips to paste in order, once each, without capturing them again', async () => {
+    const { core, library, writes } = await setup();
+    const ids: string[] = [];
+    for (const text of ['name', 'email', 'gone', 'phone']) ids.push((await library.capture({ type: 'text', text }))!.id);
+    const { id: rich } = (await library.capture({ type: 'html', html: '<b>city</b>' }))!;
+    expect(await core.nextInQueue()).toBeNull();
+    expect(await core.pasteInOrder([...ids, rich])).toEqual({ n: 1, total: 5 });
+    expect(core.queued).toBe(4);
+    await core.capture({ type: 'text', text: 'name' }, 'clipboard');
+    await library.remove([ids[2]!]);
+    expect(await core.nextInQueue()).toEqual({ n: 2, total: 5 });
+    expect(await core.nextInQueue()).toEqual({ n: 4, total: 5 });
+    expect(await core.nextInQueue()).toEqual({ n: 5, total: 5 });
+    expect(core.queued).toBe(0);
+    expect(await core.nextInQueue()).toBeNull();
+    expect(writes).toEqual([{ text: 'name' }, { text: 'email' }, { text: 'phone' }, { text: 'city' }]);
+    expect(library.list()).toHaveLength(4);
+  });
+
+  it('takes names, snippets, deletion times and the device and date filters over IPC', async () => {
+    const { core, library } = await setup();
+    const { call } = ipc(core, library);
+    await call('clips:add', { type: 'text', text: 'Kind regards', title: 'Sign-off', snippet: true });
+    const [snippet] = library.list({ snippet: true });
+    expect(snippet!.meta).toMatchObject({ title: 'Sign-off', favorite: true });
+    const { id } = (await library.capture({ type: 'text', text: 'code 1' }))!;
+    await call('clips:flags', id, { expiresAt: Date.now() + 60_000 });
+    const list = (filter: unknown) => call('clips:list', filter) as Promise<{ total: number }>;
+    expect((await list({ snippet: false, deviceId: 'this', from: 0, to: Date.now() + 1 })).total).toBe(1);
+    expect((await list({ deviceId: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4aff' })).total).toBe(0);
+    await expect(list({ deviceId: 'other' })).rejects.toThrow(/invalid arguments/);
+    await call('clips:flags', id, { expiresAt: null });
+    expect(library.get(id)!.meta).not.toHaveProperty('expiresAt');
+    expect(await call('clips:paste-in-order', [id])).toBe('queued 1');
+  });
 
   it('adds text, images and files by hand, even while paused, via IPC', async () => {
     const { core, library } = await setup();

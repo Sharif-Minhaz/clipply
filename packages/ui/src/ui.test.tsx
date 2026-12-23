@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
+import { matchesFilter, withFlags } from '@clipply/sync-engine/flags';
 import type { ClipKind } from '@clipply/shared-schemas';
 
 import { Plus } from 'lucide-react';
@@ -13,7 +14,7 @@ const DEVICE = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 
 /** In-memory stand-in for the platform client; the real engine is covered by sync-engine tests. */
 class FakeLibrary {
-  private items: ClipView[] = [];
+  items: ClipView[] = [];
   private listeners = new Set<() => void>();
 
   add(id: string, preview: string, kind: ClipKind, createdAt: number): void {
@@ -25,9 +26,7 @@ class FakeLibrary {
 
   list(f: ListFilter = {}): ClipView[] {
     const q = f.query?.toLowerCase();
-    return this.items.filter(
-      (i) => (!f.kinds || f.kinds.includes(i.meta.kind)) && (f.pinned === undefined || i.meta.pinned === f.pinned) && (f.favorite === undefined || (i.meta.favorite || i.meta.pinned) === f.favorite) && (!q || i.preview.toLowerCase().includes(q)),
-    );
+    return this.items.filter((i) => matchesFilter(i.meta, f, Date.now(), DEVICE) && (!q || `${i.meta.title ?? ''} ${i.preview}`.toLowerCase().includes(q)));
   }
 
   client(copy = vi.fn(async () => {})): ClipplyClient {
@@ -53,13 +52,14 @@ class FakeLibrary {
       },
       copy,
       copyText: vi.fn(async () => {}),
+      pasteInOrder: vi.fn(async (ids: readonly string[]) => `1 of ${ids.length} copied.`),
       copyImageTypes: ['image/png'],
       copyImage: vi.fn(async () => {}),
       recognizeText: vi.fn(async () => ''),
       imageText: vi.fn(async () => null),
       similarTexts: async () => [],
       setFlags: async (id, flags) => {
-        this.items = this.items.map((i) => (i.id === id ? { ...i, meta: { ...i.meta, ...flags } } : i));
+        this.items = this.items.map((i) => (i.id === id ? { ...i, meta: withFlags(i.meta, flags) } : i));
         emit();
       },
       remove: async (ids) => {
@@ -96,6 +96,119 @@ beforeEach(() => {
   lib.add('b', 'https://clipply.dev', 'url', Date.now() - 120_000);
 });
 afterEach(cleanup);
+
+describe('names, snippets, deletion times, filters and paste in order', () => {
+  const card = async (text: string) => (await screen.findByText(text)).closest('article')!;
+  const menu = async (user: ReturnType<typeof userEvent.setup>, text: string, item: string) => {
+    await user.click(within(await card(text)).getByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('menuitem', { name: item }));
+  };
+
+  it('names a clip from its menu, finds it by the name, and takes the name away', async () => {
+    const user = userEvent.setup();
+    render(<ClipplyProvider client={lib.client()}><Screen /></ClipplyProvider>);
+    await menu(user, 'grocery list', 'Name this clip');
+    await user.type(within(screen.getByRole('dialog')).getByLabelText('Clip name'), 'Weekend{Enter}');
+    expect(await screen.findByText('Weekend')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.type(screen.getByLabelText('Search clipboard history'), 'weekend');
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    await menu(user, 'grocery list', 'Rename');
+    await user.clear(screen.getByLabelText('Clip name'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Nothing matches/)).toBeTruthy();
+  });
+
+  it('moves text to snippets and back; a snippet has no star and no deletion time', async () => {
+    const user = userEvent.setup();
+    const client = lib.client();
+    render(<ClipplyProvider client={client}><ClipList filter={{ snippet: false }} /><hr /><section aria-label="Snippets"><ClipList filter={{ snippet: true }} emptyText="none yet" /></section></ClipplyProvider>);
+    const snippets = screen.getByRole('region', { name: 'Snippets' });
+    expect(await within(snippets).findByText('none yet')).toBeTruthy();
+    await menu(user, 'grocery list', 'Save as snippet');
+    const saved = await within(snippets).findByRole('article');
+    expect(screen.getAllByRole('article')).toHaveLength(2);
+    expect(within(saved).queryByRole('button', { name: /avorite/ })).toBeNull();
+    await user.click(within(saved).getByRole('button', { name: 'More' }));
+    expect(screen.queryByRole('menuitem', { name: /Delete itself/ })).toBeNull();
+    await user.click(screen.getByRole('menuitem', { name: 'Move back to history' }));
+    expect(await within(snippets).findByText('none yet')).toBeTruthy();
+  });
+
+  it('lets a clip delete itself, says when, and can keep it after all', async () => {
+    const user = userEvent.setup();
+    const client = lib.client();
+    const setFlags = vi.spyOn(client, 'setFlags');
+    render(<ClipplyProvider client={client}><Screen /></ClipplyProvider>);
+    await menu(user, 'grocery list', 'Delete itself after…');
+    await user.click(screen.getByRole('menuitem', { name: '1 hour' }));
+    expect(await screen.findByText(/^Deletes in (1 hour|60 minutes)$/)).toBeTruthy();
+    expect(setFlags.mock.calls[0]![1].expiresAt! - Date.now()).toBeGreaterThan(59 * 60_000);
+    await menu(user, 'grocery list', 'Change when it deletes itself');
+    await user.click(screen.getByRole('menuitem', { name: 'Keep it' }));
+    await waitFor(() => expect(screen.queryByText(/^Deletes/)).toBeNull());
+  });
+
+  it('shows a change made in the open viewer there too, and Escape closes only the menu', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<ClipplyProvider client={lib.client()}><ItemViewer item={lib.list()[1]!} onClose={onClose} /></ClipplyProvider>);
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Name this clip' }));
+    await user.type(screen.getByLabelText('Clip name'), 'Weekend{Enter}');
+    expect(screen.getByText('Weekend')).toBeTruthy();
+  });
+
+  it('filters by device and day, and keeps the filters in reach when nothing is left', async () => {
+    const user = userEvent.setup();
+    const phone = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4aff';
+    lib.add('old', 'from yesterday', 'text', new Date().setHours(0, 0, 0, 0) - 3_600_000);
+    lib.items.find((i) => i.id === 'old')!.meta.originDeviceId = phone;
+    render(<ClipplyProvider client={lib.client()}><ClipList filter={{}} deviceNames={{ [phone]: 'Pixel' }} /></ClipplyProvider>);
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+    await user.selectOptions(screen.getByLabelText('Copied on'), 'Pixel');
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    await user.selectOptions(screen.getByLabelText('Copied when'), 'Yesterday');
+    expect(await screen.findByText('from yesterday')).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText('Copied on'), 'This device');
+    expect(await screen.findByText('No clips from that device or time.')).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText('Copied when'), 'Any time');
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2));
+  });
+
+  it('pastes the selected texts in the order they were picked, and says how to go on', async () => {
+    const user = userEvent.setup();
+    const client = lib.client();
+    render(<ClipplyProvider client={client}><Screen /></ClipplyProvider>);
+    await user.click(await screen.findByRole('button', { name: 'Select' }));
+    await user.click(screen.getByRole('button', { name: 'Select text item' }));
+    expect((screen.getByRole('button', { name: 'Paste 1 in order' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Select link item' }));
+    vi.mocked(client.pasteInOrder).mockRejectedValueOnce(new Error('Allow notifications first'));
+    await user.click(screen.getByRole('button', { name: 'Paste 2 in order' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Allow notifications first');
+    await user.click(screen.getByRole('button', { name: 'Paste 2 in order' }));
+    expect(client.pasteInOrder).toHaveBeenLastCalledWith(['a', 'b']);
+    expect(await screen.findByText('1 of 2 copied.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Select' })).toBeTruthy();
+  });
+
+  it('writes a snippet with a name', async () => {
+    const user = userEvent.setup();
+    const client = lib.client();
+    const add = vi.spyOn(client, 'add');
+    render(<ClipplyProvider client={client}><AddClip snippet /></ClipplyProvider>);
+    await user.click(screen.getByRole('button', { name: 'Add snippet' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add snippet' });
+    await user.type(within(dialog).getByLabelText('Snippet name'), 'Sign-off');
+    await user.type(within(dialog).getByLabelText('Text to add'), 'Kind regards');
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(add).toHaveBeenCalledWith({ type: 'text', text: 'Kind regards', title: 'Sign-off', snippet: true });
+  });
+});
 
 describe('shared UI', () => {
   it('renders history newest first with kind, time and source device', async () => {
@@ -297,7 +410,7 @@ describe('shared UI', () => {
     const closes = within(dialog).getAllByRole('button', { name: 'Close' });
     expect(closes).toHaveLength(2);
     // Delete sits on the left, away from the top-right corner people reach for to close.
-    expect(within(dialog.querySelector('header')!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Delete', 'Close']);
+    expect(within(dialog.querySelector('header')!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Delete', 'More', 'Close']);
     await user.click(closes[1]!);
     await user.click(closes[0]!);
     expect(onClose).toHaveBeenCalledTimes(2);

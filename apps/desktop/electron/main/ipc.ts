@@ -1,7 +1,7 @@
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { MIN_PASSPHRASE_LENGTH } from '@clipply/crypto';
-import { ClipKind, DeviceName, MAX_FILE_BYTES, OcrLanguages, SignInInput } from '@clipply/shared-schemas';
+import { AccountName, ClipKind, DeviceName, MAX_FILE_BYTES, Millis, OcrLanguages, SignInInput } from '@clipply/shared-schemas';
 import { exportBackup, importBackup, MAX_CAPTURE_BYTES, type AccountController, type ClipLibrary, type UpdateChecker } from '@clipply/sync-engine';
 import type { Logger } from '@clipply/logger';
 
@@ -19,11 +19,15 @@ const Filter = z.object({
   kinds: z.array(ClipKind).max(6).optional(),
   pinned: z.boolean().optional(),
   favorite: z.boolean().optional(),
+  snippet: z.boolean().optional(),
+  deviceId: z.union([Id, z.literal('this')]).optional(),
+  from: Millis.optional(),
+  to: Millis.optional(),
   query: z.string().max(500).optional(),
   offset: z.number().int().min(0).optional(),
   limit: z.number().int().min(1).max(10_000).optional(),
 }).strict();
-const Flags = z.object({ pinned: z.boolean(), favorite: z.boolean(), title: z.string().max(200) }).partial().strict();
+const Flags = z.object({ pinned: z.boolean(), favorite: z.boolean(), title: z.string().max(200), snippet: z.boolean(), expiresAt: Millis.nullable() }).partial().strict();
 const Text = z.string().max(MAX_CAPTURE_BYTES);
 const Upload = {
   name: z.string().min(1).max(255),
@@ -34,7 +38,7 @@ const Png = Upload.data.refine(isPng, 'not a PNG image');
 // The save dialog starts in Downloads with this name: a bare name, never a path.
 const FileName = Upload.name.refine((n) => !/[\\/\0]/.test(n) && n !== '.' && n !== '..', 'not a file name');
 const ManualInput = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('text'), text: Text.min(1) }).strict(),
+  z.object({ type: z.literal('text'), text: Text.min(1), title: z.string().max(200).optional(), snippet: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('image'), ...Upload }).strict(),
   z.object({ type: z.literal('file'), ...Upload }).strict(),
 ]);
@@ -49,6 +53,8 @@ export interface IpcDeps {
   library: () => ClipLibrary | null;
   status: () => Promise<DesktopStatus>;
   installShortcut: () => Promise<void>;
+  /** Starts a paste queue; resolves with how to get the next clip. */
+  pasteInOrder: (ids: readonly string[]) => Promise<string>;
   hideWindow: () => void;
   resetVault: () => Promise<void>;
   account: () => AccountController | null;
@@ -100,6 +106,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.body, z.tuple([Id]), (id) => lib().readBody(id));
   handle(CH.copy, z.tuple([Id]), (id) => core().copy(id));
   handle(CH.copyText, z.tuple([Text.min(1)]), (text) => core().copyText(text));
+  handle(CH.pasteInOrder, z.tuple([z.array(Id).min(1).max(1000)]), (ids) => d.pasteInOrder(ids));
   handle(CH.copyImage, z.tuple([Png]), (png) => core().copyImage(png));
   handle(CH.recognize, z.tuple([Id, OcrLanguages.optional()]), (id, languages) => lib().recognize(id, languages));
   handle(CH.recognizeImage, z.tuple([Png, OcrLanguages.optional()]), (png, languages) => lib().recognizeImage(png, 'image/png', languages));
@@ -163,6 +170,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.signInByQr, z.tuple([]), () => acct().signInByQr());
   handle(CH.confirmApproval, z.tuple([Id]), (id) => acct().confirmApproval(id));
   handle(CH.revoke, z.tuple([Id]), (id) => acct().revoke(id));
+  handle(CH.renameAccount, z.tuple([AccountName]), (name) => acct().renameAccount(name));
   handle(CH.rename, z.tuple([Id, DeviceName]), (id, name) => acct().rename(id, name));
   handle(CH.replaceRecoveryKey, z.tuple([]), () => acct().replaceRecoveryKey());
   handle(CH.setSyncPaused, z.tuple([z.boolean()]), (paused) => acct().setSyncPaused(paused));

@@ -11,6 +11,7 @@ const Entry = z.object({
   pinned: z.boolean(),
   favorite: z.boolean(),
   title: z.string().max(200).optional(),
+  snippet: z.boolean().optional(),
   fileName: z.string().max(255).optional(),
   /** All text recognized in an image; backups from before this field restore without it. */
   ocr: z.string().max(100_000).optional(),
@@ -29,6 +30,8 @@ export async function exportBackup(library: ClipLibrary, passphrase: string): Pr
   const items: Entry[] = [];
   let skipped = 0;
   for (const v of library.list()) {
+    // Meant to disappear: a copy in a file would outlive it.
+    if (v.meta.expiresAt !== undefined) continue;
     if (v.meta.size > MAX_CAPTURE_BYTES) {
       skipped++;
       continue;
@@ -40,7 +43,7 @@ export async function exportBackup(library: ClipLibrary, passphrase: string): Pr
       const ocr = meta.kind === 'image' ? await library.readOcr(v.id) : null;
       items.push({
         kind: meta.kind, mime: meta.mime, createdAt: meta.createdAt, pinned: meta.pinned, favorite: meta.favorite,
-        ...(meta.title ? { title: meta.title } : {}), ...(meta.file ? { fileName: meta.file.name } : {}),
+        ...(meta.title ? { title: meta.title } : {}), ...(meta.snippet ? { snippet: true } : {}), ...(meta.file ? { fileName: meta.file.name } : {}),
         ...(ocr !== null ? { ocr } : {}), body: toB64(body), ...(thumb ? { thumb: toB64(thumb) } : {}),
       });
     } catch {
@@ -73,7 +76,7 @@ export async function importBackup(library: ClipLibrary, file: Uint8Array, passp
   // Oldest first, so ids (time-ordered) follow the original order.
   for (const e of [...parsed.data.items].sort((a, b) => a.createdAt - b.createdAt)) {
     try {
-      const r = await library.capture(toInput(e), { createdAt: e.createdAt, pinned: e.pinned, favorite: e.favorite, title: e.title, ocr: e.ocr });
+      const r = await library.capture(toInput(e), { createdAt: e.createdAt, pinned: e.pinned, favorite: e.favorite, title: e.title, snippet: e.snippet, ocr: e.ocr });
       if (r?.duplicate) out.duplicates++;
       else if (r) out.imported++;
     } catch {

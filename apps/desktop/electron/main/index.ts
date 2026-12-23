@@ -15,13 +15,13 @@ import { fileSink } from './logFile';
 import { ElectronClipboardProvider, type ClipboardProvider, type DecodedImage } from './clipboard/provider';
 import { HelperClipboardProvider } from './clipboard/helper';
 import { runClipboardHelper } from './clipboard/helperProcess';
-import { DesktopCore, isPng, type ClipboardWrite } from './core';
+import { DesktopCore, isPng, type ClipboardWrite, type QueueStep } from './core';
 import { activeAppClasses } from './clipboard/activeApp';
 import { tesseractRecognizer } from './ocr/tesseract';
 import { registerIpc } from './ipc';
 import { defaultScreenshotDir, watchScreenshots } from './screenshot/watcher';
 import type { Settings } from './settings';
-import { GNOME_BINDING, gnomeShortcutInstalled, installGnomeShortcut } from './shortcuts/gnome';
+import { GNOME_BINDING, gnomeNextShortcutInstalled, gnomeShortcutInstalled, installGnomeNextShortcut, installGnomeShortcut } from './shortcuts/gnome';
 import { createTray } from './tray/tray';
 import { installUpdate } from './updater';
 import { relaunchAfterExit } from './relaunch';
@@ -46,6 +46,8 @@ const DESKTOP_OS = process.platform === 'win32' ? { os: 'windows', label: 'Windo
 
 // Windows reserves Win+V for its own clipboard history.
 const GLOBAL_SHORTCUT = process.platform === 'win32' ? 'Alt+Shift+V' : 'Super+V';
+/** The next clip of a paste queue. */
+const NEXT_SHORTCUT = process.platform === 'win32' ? 'Alt+Shift+N' : 'Super+Shift+V';
 
 app.setName('Clipply');
 
@@ -89,8 +91,11 @@ async function main(): Promise<void> {
     if (process.platform === 'linux') setAutostart(on, launchCommand);
     else app.setLoginItemSettings({ openAtLogin: on, args: ['--hidden'] });
   };
-  const installShortcut = (): Promise<void> =>
-    installGnomeShortcut(`${launchCommand.map((x) => `'${x.replace(/'/g, "'\\''")}'`).join(' ')} --toggle`, GNOME_BINDING);
+  const shellCommand = launchCommand.map((x) => `'${x.replace(/'/g, "'\\''")}'`).join(' ');
+  const installShortcut = async (): Promise<void> => {
+    await installGnomeShortcut(`${shellCommand} --toggle`, GNOME_BINDING);
+    await installGnomeNextShortcut(`${shellCommand} --next-clip`);
+  };
 
   // History is ciphertext, but it is still nobody else's business: SQLite gives -wal/-shm the
   // database file's permissions, so the file is created 0600 before SQLite opens it.
@@ -104,8 +109,10 @@ async function main(): Promise<void> {
   let quitting = false;
   let win: BrowserWindow | null = null;
   let screenshotWatch: { close(): void } | null = null;
+  let tray: ReturnType<typeof createTray> | null = null;
   let screenshotDir: string | null = null;
   let globalShortcutActive: string | null = null;
+  let nextShortcutActive = false;
 
   const decodeImage = (png: Uint8Array): DecodedImage | null => {
     const img = nativeImage.createFromBuffer(Buffer.from(png));
@@ -209,6 +216,7 @@ async function main(): Promise<void> {
         library,
         provider,
         writeClipboard,
+        ...(provider instanceof HelperClipboardProvider ? { writeUnfocused: (text: string) => provider.writeText(text) } : {}),
         openExternal: (url) => shell.openExternal(url),
         chooseSavePath: async (defaultName) => {
           const r = await dialog.showSaveDialog({ title: 'Save', defaultPath: join(app.getPath('downloads'), defaultName) });
@@ -237,7 +245,7 @@ async function main(): Promise<void> {
     censorScreenshots: core?.settings.censorScreenshots ?? true,
     screenshotDir,
     screenshotWatching: screenshotWatch !== null,
-    items: library?.list().length ?? 0,
+    items: library?.page({ snippet: false }).total ?? 0,
     activity: library?.hourlyCounts() ?? [],
     corrupt: library?.corruptCount ?? 0,
     gnomeShortcut: await gnomeShortcutInstalled(),
@@ -267,6 +275,28 @@ async function main(): Promise<void> {
     );
   };
 
+  let queueNotice: Notification | null = null;
+  /** After each step of a paste queue. Says nothing about the text: notifications show on the lock screen. */
+  const announceStep = (step: QueueStep | null): void => {
+    tray?.refresh();
+    if (!Notification.isSupported()) return;
+    queueNotice?.close();
+    queueNotice = new Notification({
+      title: step ? `${step.n} of ${step.total} is ready to paste` : 'No clips are waiting',
+      body: !step ? 'Select clips in Clipply and choose Paste in order.' : step.n === step.total ? 'That is the last one.' : 'Paste it, then get the next one.',
+      icon, silent: true,
+    });
+    queueNotice.show();
+  };
+  const nextClip = (): void => void core?.nextInQueue().then(announceStep).catch((error: unknown) => log.error('paste queue failed', { error }));
+  const pasteInOrder = async (ids: readonly string[]): Promise<string> => {
+    const step = await core?.pasteInOrder(ids);
+    tray?.refresh();
+    if (!step) throw new Error('those clips are gone');
+    const shortcut = nextShortcutActive || (await gnomeNextShortcutInstalled());
+    return `1 of ${step.total} copied. Paste it, then ${shortcut ? `press ${NEXT_SHORTCUT.replaceAll('+', ' + ')} for the next one.` : 'choose Copy next clip in the tray menu. For a keyboard shortcut, see Settings, Desktop.'}`;
+  };
+
   const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
   registerIpc({
     ipcMain,
@@ -275,6 +305,7 @@ async function main(): Promise<void> {
     library: () => library,
     status,
     installShortcut,
+    pasteInOrder,
     hideWindow: () => win?.hide(),
     chooseBackupFile: async (mode) => {
       const filters = [{ name: 'Clipply backup', extensions: ['clipply'] }];
@@ -348,19 +379,21 @@ async function main(): Promise<void> {
     if (process.platform === 'linux') void gnomeShortcutInstalled().then((on) => (on ? installShortcut() : undefined)).catch((error: unknown) => log.debug('shortcut refresh failed', { error }));
   }
 
-  const tray = createTray({
+  tray = createTray({
     icon,
     isMonitoring: () => core?.settings.monitoring ?? false,
     toggleWindow: () => win && toggleWindow(win),
     showWindow: () => win && showWindow(win),
     setMonitoring: (on) => void core?.updateSettings({ monitoring: on }),
+    queued: () => core?.queued ?? 0,
+    nextClip,
     quit: () => {
       quitting = true;
       app.quit();
     },
   });
   core?.onStatusChange(() => {
-    tray.refresh();
+    tray?.refresh();
     send(CH.statusChanged);
     autoCheckUpdates();
   });
@@ -369,11 +402,13 @@ async function main(): Promise<void> {
   // X11 key grab: works on X11 sessions; on GNOME Wayland the GNOME custom shortcut is used instead.
   try {
     if (globalShortcut.register(GLOBAL_SHORTCUT, () => win && toggleWindow(win))) globalShortcutActive = GLOBAL_SHORTCUT;
+    nextShortcutActive = globalShortcut.register(NEXT_SHORTCUT, nextClip);
   } catch (error) {
     log.warn('global shortcut unavailable', { error });
   }
 
   app.on('second-instance', (_e, argv) => {
+    if (argv.includes('--next-clip')) return nextClip();
     if (!win) return;
     if (argv.includes('--toggle')) toggleWindow(win);
     else showWindow(win);
@@ -395,7 +430,7 @@ async function main(): Promise<void> {
     screenshotWatch?.close();
     void core?.stop();
     void ocr.stop();
-    tray.destroy();
+    tray?.destroy();
     db.close();
   });
 }

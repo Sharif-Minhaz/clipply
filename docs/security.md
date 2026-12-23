@@ -123,6 +123,7 @@ From [AndroidManifest.xml](../apps/mobile/android/app/src/main/AndroidManifest.x
 | Permission | Why |
 |---|---|
 | `INTERNET` | Sync, sign-in, encrypted blob upload/download |
+| `POST_NOTIFICATIONS` (13+) | Only when you first choose "Paste in order"; its notification offers the next clip and never shows any text |
 | `READ_MEDIA_IMAGES` (13+) / `READ_EXTERNAL_STORAGE` (12 and below) | Only if you enable "Import new screenshots"; only new files in `Screenshots` |
 | `REQUEST_INSTALL_PACKAGES` | Only to open the installer for Clipply's own APK when you tap **Update** |
 
@@ -133,7 +134,7 @@ QR scanning uses Google Play services' code scanner, so no camera permission is 
 On start, then at most once a day on focus, each app sends one anonymous `GET https://github.com/Sharif-Minhaz/clipply/releases/latest` and reads only the version from the redirect; drafts and pre-releases are ignored, and the release link is built from the version, not taken from the response. Nothing downloads until you tap **Update**: the AppImage and deb are checked against the SHA-512 in `latest-linux.yml` (deb installs via `dpkg` and asks for your admin password); Android opens the system installer. Turn off automatic checks in **Settings → Updates**. Code: [update.ts](../packages/sync-engine/src/update.ts), [updater.ts](../apps/desktop/electron/main/updater.ts), `installUpdate` in [ClipplyNativePlugin.kt](../apps/mobile/android/app/src/main/java/co/lazycoders/clipply/ClipplyNativePlugin.kt).
 
 ## Known limitations
-
+- **Clips that delete themselves:** the time is encrypted, so the server cannot act on it. The first of your devices that is running Clipply deletes the clip everywhere; until then its ciphertext stays on the server. Lists hide it at once on every device. A device on a version from before this feature ignores the time, and drops it if it edits the clip. The system clipboard and other apps keep what was already pasted.
 - Malware running as you on an unlocked device can read what you can read.
 - The metadata in [the table above](#what-the-server-sees) is visible to the server and its hosts.
 - The server can withhold changes or replay an older item version; it cannot read or forge content.

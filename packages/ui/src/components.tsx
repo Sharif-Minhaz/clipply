@@ -1,14 +1,16 @@
 import { Fragment, useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowUp, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, ExternalLink, Eye, EyeOff, File, Maximize2, Image, Link, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Trash, Type, X, type LucideProps } from 'lucide-react';
+import { ArrowUp, CalendarDays, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, Ellipsis, ExternalLink, Eye, EyeOff, File, Maximize2, Image, Link, ListOrdered, MonitorSmartphone, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Timer, Trash, Type, X, type LucideProps } from 'lucide-react';
 import { REPO_URL, type ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
+import { TEXT_KINDS } from '@clipply/sync-engine/flags';
 import { htmlToText } from '@clipply/sync-engine/html';
 
 import { useClipply } from './client';
+import { useClipMenu } from './clipMenu';
+import { friendlyError } from './errors';
 import { isPendingId } from './optimistic';
 import { busyClick, useBusy, useClipList, useLinkPreview, useLongPress, useThumbUrl } from './hooks';
-import { MenuSheet } from './menuSheet';
-import { formatBytes, formatRelative } from './time';
+import { formatBytes, formatDeletesIn, formatRelative } from './time';
 
 export const KIND_LABEL: Record<ClipKind, string> = {
   text: 'Text', url: 'Link', code: 'Code', html: 'Rich text', image: 'Image', file: 'File',
@@ -120,6 +122,8 @@ interface CardProps {
   onOpen?: ((item: ClipView, action?: 'scan') => void) | undefined;
   /** Set while the list is in selection mode: clicking the card toggles it. */
   selected?: boolean | undefined;
+  /** Its place among the selected clips, from 1: the order they are joined or pasted in. */
+  order?: number | undefined;
   onSelect?: (() => void) | undefined;
   /** Called after a copy started from the keyboard (Enter/Space), e.g. to hide the desktop window for pasting. */
   onPick?: (() => void) | undefined;
@@ -152,7 +156,7 @@ function LinkText({ url }: { url: string }) {
   return <span className="line-clamp-2 text-sm leading-5 break-all text-muted max-sm:leading-6">{host ? <>{scheme}<span className="text-ink">{host}</span>{rest}</> : url}</span>;
 }
 
-export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, onPick, censor }: CardProps) {
+export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSelect, onPick, censor }: CardProps) {
   const client = useClipply();
   const { meta } = item;
   const KindIcon = KIND_ICON[meta.kind];
@@ -166,10 +170,8 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
   const fav = isFavorite(meta);
   // Shown optimistically while the add is still being stored; nothing to act on yet.
   const pending = isPendingId(item.id);
-  // A link: Ctrl+click opens it, holding (phones) or right-clicking offers open, copy and details.
+  // A link: Ctrl+click opens it; holding (phones) or right-clicking opens the menu, which starts with open and copy.
   const isLink = meta.kind === 'url' && !onSelect && !pending;
-  const [menu, setMenu] = useState(false);
-  const hold = useLongPress(() => setMenu(true));
   // Files cannot go on the clipboard, so their primary action is Save.
   const primary = async (): Promise<void> => {
     if (isFile) return void (await client.saveFile(item.id));
@@ -183,6 +185,12 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
+  const menu = useClipMenu(item, isLink ? [
+    { label: 'Open in browser', icon: ExternalLink, run: () => void act(() => client.openUrl(item.id))() },
+    { label: 'Copy link', icon: Copy, run: () => void act(primary)() },
+    ...(onOpen ? [{ label: 'Details', icon: Maximize2, run: () => onOpen(item) }] : []),
+  ] : []);
+  const hold = useLongPress(menu.open);
   // `detail` is 0 when Enter/Space (not a pointer) clicked the button.
   const pick = (e: MouseEvent<HTMLButtonElement>): void => {
     if (isLink && (e.ctrlKey || e.metaKey)) return void act(() => client.openUrl(item.id))();
@@ -202,7 +210,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
     >
       <span title={KIND_LABEL[meta.kind]} className="flex h-5 items-center text-muted">
         {onSelect ? (
-          selected ? <CheckSquare aria-hidden className="size-4 text-accent" /> : <Square aria-hidden className="size-4" />
+          selected ? <span className="-mx-0.5 flex h-5 min-w-5 items-center justify-center rounded bg-brand px-1 text-xs font-medium text-white tabular-nums">{order}</span> : <Square aria-hidden className="size-4" />
         ) : (
           <KindIcon aria-hidden strokeWidth={1.75} className="size-4" />
         )}
@@ -248,13 +256,15 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
       </div>
       {/* Where and when it was copied, or "Copied" after a click; with a mouse, the actions take this place while the row is pointed at or focused. */}
       <div className={`flex min-w-0 items-center gap-1.5 text-xs text-muted narrow:col-start-2 h-5 narrow:row-start-1 ${actions && !status ? 'wide:group-has-focus-visible:invisible wide:group-hover:invisible' : ''}`}>
-        {fav && <Star aria-label="Favorite" className={`size-3.5 shrink-0 fill-accent text-accent ${actions ? 'narrow:hidden' : ''}`} />}
+        {fav && !meta.snippet && <Star aria-label="Favorite" className={`size-3.5 shrink-0 fill-accent text-accent ${actions ? 'narrow:hidden' : ''}`} />}
         {status ? (
           <span role="status" className="font-medium text-accent">{status}</span>
         ) : (
           <span className="truncate tabular-nums">
             {deviceName && <span title={`Copied on ${deviceName}`}>{deviceName} · </span>}
-            <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time>
+            {meta.expiresAt !== undefined
+              ? <><Timer aria-hidden className="mr-1 inline size-3.5 align-[-0.15em]" />{formatDeletesIn(meta.expiresAt, now)}</>
+              : <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time>}
           </span>
         )}
       </div>
@@ -263,10 +273,11 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
           {eye}
           {meta.kind === 'image' && <IconButton icon={Download} label="Save" busy={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />}
           {meta.kind === 'image' && onOpen && <IconButton icon={ScanText} label="Copy text from image" busy={busy} onClick={() => onOpen(item, 'scan')} />}
-          <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} busy={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />
+          {!meta.snippet && <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} busy={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />}
           <IconButton icon={Trash} label="Delete" danger busy={busy} onClick={act(() => client.remove([item.id]))} />
-          {/* Delete stays well away from Copy: a rule and Expand between them, or the whole row on phones. */}
+          {/* Delete stays well away from Copy: a rule, More and Expand between them, or the whole row on phones. */}
           <span aria-hidden className="mx-1 h-4 w-px bg-line narrow:invisible narrow:ml-auto" />
+          <IconButton icon={Ellipsis} label="More" onClick={menu.open} />
           {onOpen && <IconButton icon={Maximize2} label="Expand" onClick={() => onOpen(item)} />}
           <button type="button" {...busyClick(busy, pick)} className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-ink transition-colors hover:bg-ink/6 aria-disabled:opacity-50 narrow:mr-2 narrow:ml-1 narrow:px-3 narrow:ring-1 narrow:ring-line narrow:ring-inset">
             {copied ? <Check aria-hidden strokeWidth={1.75} className="size-4" /> : isFile ? <Download aria-hidden strokeWidth={1.75} className="size-4" /> : <Copy aria-hidden strokeWidth={1.75} className="size-4" />}
@@ -274,18 +285,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, onSelect, on
           </button>
         </footer>
       )}
-      {menu && (
-        <MenuSheet
-          title={item.preview}
-          mono
-          onClose={() => setMenu(false)}
-          items={[
-            { label: 'Open in browser', icon: ExternalLink, run: () => void act(() => client.openUrl(item.id))() },
-            { label: 'Copy link', icon: Copy, run: () => void act(primary)() },
-            ...(onOpen ? [{ label: 'Details', icon: Maximize2, run: () => onOpen(item) }] : []),
-          ]}
-        />
-      )}
+      {menu.element}
     </article>
   );
 }
@@ -353,7 +353,7 @@ export function IconButton(props: {
  * A button-like native select that runs an action when picked, then shows its placeholder again ("Transform…", "Export…").
  * With `value` it keeps showing the current choice instead (the language of a text scan).
  */
-export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, busy, value }: {
+export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, busy, value, active = false, compact = false }: {
   icon: ComponentType<LucideProps>;
   label: string;
   placeholder?: string;
@@ -362,6 +362,10 @@ export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, b
   onPick: (value: string) => void;
   /** Its action is running: picks are ignored, but the select keeps focus (see `useBusy`). */
   busy?: boolean;
+  /** Set to something other than its usual choice: it stands out, as phones show no text. */
+  active?: boolean;
+  /** Smaller and without an outline, for a line of small text. */
+  compact?: boolean;
 }) {
   const options = (list: ReadonlyArray<{ value: string; label: string }>): ReactNode => list.map((o) => <option key={o.value} value={o.value}>{o.label}</option>);
   const shown = value === undefined ? placeholder : groups.flatMap((g) => g.options).find((o) => o.value === value)?.label;
@@ -370,7 +374,7 @@ export function ActionSelect({ icon: Icon, label, placeholder, groups, onPick, b
   return (
     <label
       title={label}
-      className="relative flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg py-1.5 pr-2.5 pl-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent hover:text-ink has-[select[aria-disabled=true]]:opacity-50 max-sm:px-2.5"
+      className={`relative flex min-w-0 shrink-0 items-center gap-1.5 rounded-lg focus-within:ring-2 focus-within:ring-accent hover:text-ink has-[select[aria-disabled=true]]:opacity-50 ${compact ? 'h-8 px-2 text-xs hover:bg-ink/6' : 'py-1.5 pr-2.5 pl-3 ring-1 ring-line max-sm:px-2.5'} ${active ? 'bg-accent/10 text-accent' : ''}`}
     >
       <Icon aria-hidden className="size-4 shrink-0" />
       <span aria-hidden className="truncate text-ink max-sm:hidden">{shown}</span>
@@ -414,7 +418,27 @@ export function RepoLink({ className }: { className: string }) {
   );
 }
 
-const TEXT_KINDS: ReadonlySet<ClipKind> = new Set(['text', 'url', 'code', 'html']);
+const DAY = 86_400_000;
+const WHEN = [
+  { value: 'any', label: 'Any time' }, { value: 'today', label: 'Today' }, { value: 'yesterday', label: 'Yesterday' },
+  { value: 'week', label: 'Last 7 days' }, { value: 'month', label: 'Last 30 days' },
+] as const;
+type When = (typeof WHEN)[number]['value'];
+
+/** Whole days in this device's time zone, today included. */
+function dateRange(when: When, now: number): Pick<ListFilter, 'from' | 'to'> {
+  const midnight = (daysAgo: number): number => {
+    const d = new Date(now);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysAgo).getTime();
+  };
+  switch (when) {
+    case 'any': return {};
+    case 'today': return { from: midnight(0) };
+    case 'yesterday': return { from: midnight(1), to: midnight(0) };
+    case 'week': return { from: midnight(6) };
+    case 'month': return { from: midnight(29) };
+  }
+}
 
 /**
  * Arrow keys move between clips (Up from the first one returns to the search field); Enter/Space then
@@ -449,9 +473,16 @@ export function ClipList(props: {
   /** See ClipCard `censor`. */
   censor?: boolean;
 }) {
-  const { filter, deviceNames = {}, now = Date.now(), onOpen, layout = 'list', onPick, pageSize = 100, censor = false } = props;
+  const { filter: base, deviceNames = {}, now = Date.now(), onOpen, layout = 'list', onPick, pageSize = 100, censor = false } = props;
   const client = useClipply();
   const [page, setPage] = useState(0);
+  const [when, setWhen] = useState<When>('any');
+  const [device, setDevice] = useState('any');
+  const narrowed = when !== 'any' || device !== 'any';
+  const filter: ListFilter = { ...base, ...dateRange(when, now), ...(device !== 'any' ? { deviceId: device } : {}) };
+  const devices = Object.entries(deviceNames);
+  /** How to go on after Paste in order, or why it did not start. */
+  const [queue, setQueue] = useState<{ text: string; error: boolean } | null>(null);
   // A new search or filter starts again at the first page.
   const filterKey = JSON.stringify(filter);
   const [pageFor, setPageFor] = useState(filterKey);
@@ -485,7 +516,8 @@ export function ClipList(props: {
       </div>
     );
   }
-  if (items.length === 0 && page === 0) {
+  const empty = items.length === 0 && page === 0;
+  if (empty && !narrowed) {
     const EmptyIcon = filter.query ? SearchX : ClipboardList;
     return (
       <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-16 text-center">
@@ -520,6 +552,20 @@ export function ClipList(props: {
             <span className="mr-auto font-medium text-ink">{visible.length} selected</span>
             <IconButton icon={CheckSquare} label={pages > 1 ? 'Select all on this page' : 'Select all'} onClick={() => setSelected(new Set(items.map((i) => i.id)))} />
             <IconButton icon={Copy} label={`Copy ${textIds.length} as text`} disabled={!textIds.length} onClick={bulk(() => copySelected(textIds))} />
+            <IconButton
+              icon={ListOrdered}
+              label={`Paste ${textIds.length} in order`}
+              disabled={textIds.length < 2}
+              onClick={() =>
+                void client.pasteInOrder(textIds).then(
+                  (text) => {
+                    setQueue({ text, error: false });
+                    setSelected(null);
+                  },
+                  (e: unknown) => setQueue({ text: friendlyError(e), error: true }),
+                )
+              }
+            />
             <IconButton icon={Star} label="Favorite selected" disabled={!visible.length} onClick={bulk((ids) => Promise.all(ids.map((id) => client.setFlags(id, favoriteFlags(true)))))} />
             <IconButton icon={StarOff} label="Unfavorite selected" disabled={!visible.length} onClick={bulk((ids) => Promise.all(ids.map((id) => client.setFlags(id, favoriteFlags(false)))))} />
             <IconButton
@@ -533,12 +579,27 @@ export function ClipList(props: {
           </>
         ) : (
           <>
-            <span className="text-xs tabular-nums">{total} {total === 1 ? 'clip' : 'clips'}</span>
-            <button type="button" onClick={() => setSelected(new Set())} className="-mr-2 ml-auto rounded-lg px-2 py-1 text-xs font-medium text-ink hover:bg-ink/6">Select</button>
+            <span className="mr-auto text-xs tabular-nums">{total} {total === 1 ? 'clip' : 'clips'}</span>
+            {(devices.length > 0 || device !== 'any') && (
+              <ActionSelect
+                icon={MonitorSmartphone} label="Copied on" value={device} active={device !== 'any'} onPick={setDevice} compact
+                groups={[{ options: [{ value: 'any', label: 'All devices' }, { value: 'this', label: 'This device' }, ...devices.map(([value, label]) => ({ value, label }))] }]}
+              />
+            )}
+            <ActionSelect icon={CalendarDays} label="Copied when" value={when} active={when !== 'any'} onPick={(v) => setWhen(v as When)} compact groups={[{ options: WHEN }]} />
+            <button type="button" onClick={() => setSelected(new Set())} className="-mr-2 rounded-lg px-2 py-1 text-xs font-medium text-ink hover:bg-ink/6">Select</button>
           </>
         )}
       </div>
-      {layout === 'grid' ? (
+      {queue && (
+        <p role={queue.error ? 'alert' : 'status'} className={`flex items-center gap-2 rounded-lg bg-accent/10 py-1 pr-1 pl-3 text-sm ${queue.error ? 'text-danger' : 'text-ink'}`}>
+          <span className="min-w-0 flex-1">{queue.text}</span>
+          <IconButton icon={X} label="Dismiss" onClick={() => setQueue(null)} />
+        </p>
+      )}
+      {empty ? (
+        <p className="py-16 text-center text-base text-muted">No clips from that device or time.</p>
+      ) : layout === 'grid' ? (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {items.map((item) => (
             <li key={item.id}>
@@ -552,7 +613,7 @@ export function ClipList(props: {
             <li key={item.id}>
               <ClipCard
                 item={item} now={now} deviceName={deviceNames[item.meta.originDeviceId]} onOpen={onOpen} onPick={onPick} censor={censor}
-                {...(selected ? { selected: selected.has(item.id), onSelect: () => toggle(item.id) } : {})}
+                {...(selected ? { selected: selected.has(item.id), order: visible.indexOf(item.id) + 1, onSelect: () => toggle(item.id) } : {})}
               />
             </li>
           ))}
@@ -639,7 +700,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect, c
             ) : copied ? (
               <span role="status" className="font-medium text-accent">Copied</span>
             ) : (
-              <>{formatBytes(meta.size)} · <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time></>
+              meta.expiresAt !== undefined ? formatDeletesIn(meta.expiresAt, now) : <>{formatBytes(meta.size)} · <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time></>
             )}
           </p>
           {/* Always takes its line, so every tile in the gallery is the same height. */}

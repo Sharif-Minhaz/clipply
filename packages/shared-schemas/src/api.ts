@@ -67,6 +67,9 @@ export const formatJoinCode = (code: string): string => code.match(/.{1,5}/g)?.j
 /** The account's name, chosen when it is created (a name or an email); shown on every device. */
 export const AccountName = z.string().trim().min(1, 'Enter the account name').max(64);
 
+export const AccountInfo = z.object({ id: Id, name: AccountName });
+export const RenameAccountRequest = z.object({ name: AccountName });
+
 /** The server's sign-up password (SIGNUP_PASSWORD in the server's environment). */
 export const ServerPassword = z.string().min(1, 'Enter the server password').max(256);
 
@@ -97,7 +100,7 @@ export const AuthResponse = z.object({
   accessToken: z.string(),
   accessExpiresAt: Millis,
   refreshToken: RefreshToken,
-  user: z.object({ id: Id, name: AccountName }),
+  user: AccountInfo,
   device: Device,
 });
 export type AuthResponse = z.infer<typeof AuthResponse>;

@@ -16,5 +16,6 @@ export { formattedDocument } from './richText';
 export { parseCsv, previewKind, looksLikeText } from './filePreview';
 export * from './theme';
 export * from './settings';
+export { TEXT_KINDS } from '@clipply/sync-engine/flags';
 export * from './add';
 export * from './updates';

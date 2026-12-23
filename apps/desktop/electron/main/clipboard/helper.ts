@@ -64,6 +64,11 @@ export class HelperClipboardProvider implements ClipboardProvider {
     return this.complete((await this.request('read')).input as CaptureInput | null);
   }
 
+  /** Puts text on the clipboard. An unfocused Wayland window may not; an X11 client may at any time. */
+  async writeText(text: string): Promise<void> {
+    if ((await this.request('write', text)).t !== 'write') throw new Error('the clipboard could not be written');
+  }
+
   /** Ends the helper (it also exits on its own when this process goes away and stdin closes). */
   dispose(): void {
     this.running = false;
@@ -87,12 +92,12 @@ export class HelperClipboardProvider implements ClipboardProvider {
     return decoded ? { ...input, pixels: decoded.pixels, thumb: decoded.thumb } : null;
   }
 
-  private request(t: string): Promise<Wire> {
+  private request(t: string, input?: string): Promise<Wire> {
     const child = this.ensureChild();
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      child.stdin.write(`${encodeWire({ t, id })}\n`);
+      child.stdin.write(`${encodeWire({ t, id, input })}\n`);
     });
   }
 

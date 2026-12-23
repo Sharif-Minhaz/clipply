@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
-import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star, TextQuote } from 'lucide-react';
+import { AddClip, AppVersion, ClipList, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, TEXT_KINDS, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -10,11 +10,12 @@ import { DevicesScreen } from './DevicesScreen';
 import { SettingsScreen } from './SettingsScreen';
 import { VaultProblem } from './VaultProblem';
 
-type Tab = 'clipboard' | 'favorites' | 'media' | 'devices' | 'settings';
+type Tab = 'clipboard' | 'favorites' | 'snippets' | 'media' | 'devices' | 'settings';
 
 const NAV: Array<{ tab: Tab; label: string; icon: typeof Clipboard }> = [
   { tab: 'clipboard', label: 'Clipboard', icon: Clipboard },
   { tab: 'favorites', label: 'Favorites', icon: Star },
+  { tab: 'snippets', label: 'Snippets', icon: TextQuote },
   { tab: 'media', label: 'Media', icon: Images },
   { tab: 'devices', label: 'Devices', icon: Laptop },
   { tab: 'settings', label: 'Settings', icon: SettingsIcon },
@@ -95,8 +96,9 @@ export function App() {
         {tab !== 'devices' && (
           <div className="px-6 pt-4 empty:hidden"><JoinRequestBanner account={window.clipply.account} onReview={() => setTab('devices')} /></div>
         )}
-        {tab === 'clipboard' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{}} empty="Nothing copied yet. Copy something anywhere and it lands here." />}
-        {tab === 'favorites' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ favorite: true }} empty="Star a clip to keep it here for quick access." />}
+        {tab === 'clipboard' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ snippet: false }} add empty="Nothing copied yet. Copy something anywhere and it lands here." />}
+        {tab === 'favorites' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ favorite: true, snippet: false }} empty="Star a clip to keep it here for quick access." />}
+        {tab === 'snippets' && <HistoryScreen key="snippets" censor={false} base={{ snippet: true }} add empty="Save text you use often, such as an address or a reply. Add one here, or choose Save as snippet in the menu of any text clip." />}
         {tab === 'media' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ kinds: MEDIA_KINDS }} grid empty="No images or files yet. Copy an image or add a file and it shows up here." />}
         {tab === 'devices' && <DevicesScreen />}
         {tab === 'settings' && <SettingsScreen status={status} onChanged={refresh} />}
@@ -109,7 +111,8 @@ export function App() {
   );
 }
 
-function HistoryScreen({ base, empty, grid, censor }: { base: ListFilter; empty: string; grid?: boolean; censor: boolean }) {
+/** `add`: with the Add button. */
+function HistoryScreen({ base, empty, grid, censor, add }: { base: ListFilter; empty: string; grid?: boolean; censor: boolean; add?: boolean }) {
   const [query, setQuery] = useState('');
   const [kinds, setKinds] = useState<ClipKind[]>([]);
   const [open, setOpen] = useState<{ item: ClipView; action: 'scan' | undefined } | null>(null);
@@ -148,7 +151,7 @@ function HistoryScreen({ base, empty, grid, censor }: { base: ListFilter; empty:
   const filter: ListFilter = { ...base, ...(query ? { query } : {}), ...(kinds.length ? { kinds } : {}) };
   return (
     <div className="pb-8">
-      <SearchStrip query={query} onQuery={setQuery} kinds={kinds} onKinds={setKinds} inputRef={searchRef} searchShortcut="Ctrl F" action={<><SyncButton account={window.clipply.account} />{Object.keys(base).length === 0 && <AddClip className="shrink-0" />}</>} {...(base.kinds ? { kindOptions: base.kinds } : {})} />
+      <SearchStrip query={query} onQuery={setQuery} kinds={kinds} onKinds={setKinds} inputRef={searchRef} searchShortcut="Ctrl F" action={<><SyncButton account={window.clipply.account} />{add && <AddClip className="shrink-0" snippet={!!base.snippet} />}</>} {...(base.snippet ? { kindOptions: [...TEXT_KINDS] } : base.kinds ? { kindOptions: base.kinds } : {})} />
       <div className="mx-auto max-w-[calc(56rem+3rem)] px-4 pt-2 sm:px-6">
         <ClipList filter={filter} onOpen={(item, action) => setOpen({ item, action })} emptyText={empty} deviceNames={deviceNames} layout={grid ? 'grid' : 'list'} censor={censor} onPick={() => void window.clipply.hideWindow()} />
       </div>

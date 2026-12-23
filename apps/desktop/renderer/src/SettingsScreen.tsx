@@ -90,7 +90,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
       </SettingsSection>
       )}
 
-      <SettingsSection title="History" description="Favorite clips are always kept.">
+      <SettingsSection title="History" description="Favorites and snippets are always kept.">
         <CensorScreenshotsRow checked={settings.censorScreenshots} onChange={(v) => void update({ censorScreenshots: v })} />
         <SettingRow label={<label htmlFor="retention">Keep clips for</label>}>
           <select id="retention" value={settings.retentionDays} onChange={(e) => void update({ retentionDays: Number(e.target.value) })} className={selectClass}>
@@ -116,7 +116,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
           <span className="text-sm font-medium">
             Open Clipply with <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-medium">Super</kbd>{' + '}
             <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-medium">V</kbd>
-            {status?.session === 'wayland' && <span className="mt-0.5 block text-xs font-normal text-muted">Added as a GNOME custom shortcut. GNOME’s notification list moves to Super + M.</span>}
+            {status?.session === 'wayland' && <span className="mt-0.5 block text-xs font-normal text-muted">Added as a GNOME custom shortcut. GNOME’s notification list moves to Super + M. Also adds Super + Shift + V: the next clip when you paste in order.</span>}
           </span>
           {status?.gnomeShortcut ? (
             <span className="text-sm font-medium text-accent">Ready</span>

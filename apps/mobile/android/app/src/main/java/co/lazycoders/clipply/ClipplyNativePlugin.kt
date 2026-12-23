@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.result.ActivityResult
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import android.os.Build
 import android.provider.Settings
@@ -39,6 +40,7 @@ import java.util.concurrent.Executors
     permissions = [
         Permission(alias = "photos", strings = [Manifest.permission.READ_MEDIA_IMAGES]),
         Permission(alias = "storage", strings = [Manifest.permission.READ_EXTERNAL_STORAGE]),
+        Permission(alias = "notifications", strings = [Manifest.permission.POST_NOTIFICATIONS]),
     ],
 )
 class ClipplyNativePlugin : Plugin() {
@@ -49,6 +51,7 @@ class ClipplyNativePlugin : Plugin() {
     override fun load() {
         instance = this
         Inbox.onAdded = { notifyListeners("inbox", JSObject()) }
+        PasteQueue.forgetIfGone(context)
     }
 
     fun windowFocused() = notifyListeners("windowFocus", JSObject())
@@ -104,6 +107,29 @@ class ClipplyNativePlugin : Plugin() {
         ClipImageProvider.set(Base64.decode(call.getString("data")!!, Base64.NO_WRAP), call.getString("mime")!!)
         val clip = ClipData.newUri(context.contentResolver, "Clipply image", ClipImageProvider.uri(context))
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        call.resolve()
+    }
+
+    /** Starts "Paste in order" (PasteQueue.kt); `started` is false when notifications are not allowed. */
+    @PluginMethod
+    fun pasteQueueStart(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+            requestPermissionForAlias("notifications", call, "pasteQueueAllowed")
+        } else {
+            pasteQueueAllowed(call)
+        }
+    }
+
+    @PermissionCallback
+    private fun pasteQueueAllowed(call: PluginCall) = guard(call) {
+        val allowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (allowed) PasteQueue.start(context, call.getArray("texts")!!)
+        call.resolve(JSObject().put("started", allowed))
+    }
+
+    @PluginMethod
+    fun pasteQueueStop(call: PluginCall) = guard(call) {
+        PasteQueue.stop(context)
         call.resolve()
     }
 

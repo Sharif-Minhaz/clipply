@@ -33,7 +33,7 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
           onChange={(v) => update({ linkPreviews: v })}
         />
       </SettingsSection>
-      <SettingsSection title="History" description="Favorite clips are always kept.">
+      <SettingsSection title="History" description="Favorites and snippets are always kept.">
         <CensorScreenshotsRow checked={s.censorScreenshots} onChange={(v) => update({ censorScreenshots: v })} />
         <SettingRow label={<label htmlFor="retention">Keep clips for</label>}>
           <select id="retention" value={s.retentionDays} onChange={(e) => update({ retentionDays: Number(e.target.value) })} className={selectClass}>

@@ -20,7 +20,7 @@ Not on the Play Store: GitHub Releases is the only official channel for the apps
 |---|---|
 | ![Clipply on Ubuntu: sidebar, search field with the Ctrl F hint, type filters and the clip list; the image clip under the pointer shows its buttons, including text scan](docs/screenshots/desktop-ui.png) | ![Clipply on Android: search, type filters, clip list with a scan button on the image clip, and bottom navigation](docs/screenshots/android-ui.png) |
 
-Search, keyboard navigation, on-device text recognition in images (OCR), text transforms, rich text and file previews (PDF, images, audio, video, CSV), near-duplicate finder, pinned and favorite clips. Capture on Android: share sheet, text selection, Quick Settings tile, screenshots.
+Search, keyboard navigation, on-device text recognition in images (OCR), text transforms, rich text and file previews (PDF, images, audio, video, CSV), near-duplicate finder, favorites, named clips, reusable snippets, clips that delete themselves, filters by device and date, and pasting several clips in order. Capture on Android: share sheet, text selection, Quick Settings tile, screenshots.
 
 ## Get started
 

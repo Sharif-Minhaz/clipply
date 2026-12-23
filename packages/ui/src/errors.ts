@@ -23,6 +23,7 @@ const CODES: Record<string, string> = {
   wrong_server_password: 'That server password is not right. It is SIGNUP_PASSWORD in your server\'s settings.',
   unknown_account: 'There is no account with that name on this server. Check the name, or create the account.',
   account_name_taken: 'An account with that name already exists on this server. To use it here, choose "Add this device to my account".',
+  account_name_in_use: 'Another account on this server already has that name. Choose a different one.',
   invalid_token: 'Your session has expired. Sign in again.',
   invalid_refresh_token: 'Your session has expired. Sign in again.',
   unauthenticated: 'Your session has expired. Sign in again.',

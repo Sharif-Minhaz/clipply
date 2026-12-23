@@ -16,7 +16,7 @@ const view = (id: string, kind: ClipKind, preview = '', meta: Partial<ClipView['
 });
 const client = (over: Partial<ClipplyClient> = {}): ClipplyClient => ({
   list: async () => ({ items: [], total: 0 }), subscribe: () => () => {}, readThumb: async () => null, readBody: async () => new Uint8Array(0),
-  linkPreview: async () => null, openUrl: async () => {}, openLink: async () => {}, recognizeImage: async () => '', copy: async () => {}, copyText: async () => {}, copyImageTypes: ['image/png'], copyImage: async () => {}, recognizeText: async () => '', imageText: async () => null,
+  linkPreview: async () => null, openUrl: async () => {}, openLink: async () => {}, recognizeImage: async () => '', copy: async () => {}, copyText: async () => {}, pasteInOrder: async () => '', copyImageTypes: ['image/png'], copyImage: async () => {}, recognizeText: async () => '', imageText: async () => null,
   similarTexts: async () => [], saveFile: async () => true, saveBytes: async () => true, setFlags: async () => {}, editText: async () => {}, add: async () => ({ duplicate: false }),
   remove: async () => {}, storage: async () => ({ count: 0, bytes: 0, kept: 0, byKind: {} }), clear: async () => 0, ...over,
 });

@@ -1,5 +1,5 @@
 import type { ClipKind, OcrLanguage, SignInInput } from '@clipply/shared-schemas';
-import type { AccountStatus, ClipPage, ClipView, DeviceInfo, LinkPreview, ListFilter, ManualInput, StorageStats, UpdateState } from '@clipply/sync-engine';
+import type { AccountStatus, ClipFlags, ClipPage, ClipView, DeviceInfo, LinkPreview, ListFilter, ManualInput, StorageStats, UpdateState } from '@clipply/sync-engine';
 
 import type { Settings, SettingsPatch } from '../main/settings';
 
@@ -10,6 +10,7 @@ export const CH = {
   body: 'clips:body',
   copy: 'clips:copy',
   copyText: 'clips:copy-text',
+  pasteInOrder: 'clips:paste-in-order',
   copyImage: 'clips:copy-image',
   recognize: 'clips:recognize',
   recognizeImage: 'clips:recognize-image',
@@ -41,6 +42,7 @@ export const CH = {
   signIn: 'account:sign-in',
   joinCode: 'account:join-code',
   signOut: 'account:sign-out',
+  renameAccount: 'account:rename',
   syncNow: 'account:sync-now',
   enrollment: 'account:enrollment',
   acceptEnrollment: 'account:accept-enrollment',
@@ -94,6 +96,7 @@ export interface DesktopApi {
   readBody(id: string): Promise<Uint8Array>;
   copy(id: string): Promise<void>;
   copyText(text: string): Promise<void>;
+  pasteInOrder(ids: readonly string[]): Promise<string>;
   /** PNG only: what the Linux clipboard offers other apps. */
   copyImage(png: Uint8Array): Promise<void>;
   recognizeText(id: string, languages?: readonly OcrLanguage[]): Promise<string>;
@@ -105,7 +108,7 @@ export interface DesktopApi {
   openUrl(id: string): Promise<void>;
   openLink(link: string): Promise<void>;
   linkPreview(id: string): Promise<LinkPreview | null>;
-  setFlags(id: string, flags: { pinned?: boolean; favorite?: boolean; title?: string }): Promise<void>;
+  setFlags(id: string, flags: ClipFlags): Promise<void>;
   editText(id: string, text: string): Promise<void>;
   add(input: ManualInput): Promise<{ duplicate: boolean }>;
   remove(ids: readonly string[]): Promise<void>;
@@ -138,6 +141,7 @@ export interface DesktopApi {
     signIn(how: SignInInput): Promise<{ recoveryKey?: string }>;
     joinCode(): Promise<{ code: string; expiresAt: number }>;
     signOut(): Promise<void>;
+    renameAccount(name: string): Promise<void>;
     syncNow(): Promise<void>;
     enrollment(): Promise<{ approverName: string; code: string; approved?: boolean; rejoin?: boolean; paired?: boolean } | null>;
     pairingQr(): Promise<string>;

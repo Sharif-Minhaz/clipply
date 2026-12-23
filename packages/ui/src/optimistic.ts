@@ -1,5 +1,6 @@
 import type { ClipKind, ItemMeta } from '@clipply/shared-schemas';
-import type { ClipView, ListFilter, ManualInput } from '@clipply/sync-engine';
+import type { ClipFlags, ClipView, ListFilter, ManualInput } from '@clipply/sync-engine';
+import { matchesFilter, withFlags } from '@clipply/sync-engine/flags';
 
 import type { ClipplyClient } from './client';
 
@@ -8,7 +9,8 @@ const PENDING = 'pending:';
 /** True for the placeholder of an add that has not finished yet; it has no stored item behind it. */
 export const isPendingId = (id: string): boolean => id.startsWith(PENDING);
 
-type Flags = Parameters<ClipplyClient['setFlags']>[1];
+/** The device of a clip still being added: this one, whose id the UI does not know. */
+const NOWHERE = '00000000-0000-0000-0000-000000000000';
 
 const guessKind = (input: ManualInput): ClipKind =>
   input.type === 'text' ? (/^https?:\/\/\S+$/i.test(input.text.trim()) ? 'url' : 'text') : input.type;
@@ -20,24 +22,23 @@ function placeholder(id: string, input: ManualInput, now: number): ClipView {
     kind,
     mime: isText ? 'text/plain' : input.mime,
     createdAt: now,
-    originDeviceId: '00000000-0000-0000-0000-000000000000',
+    originDeviceId: NOWHERE,
     size: isText ? new TextEncoder().encode(input.text).length : input.data.length,
     contentHash: '0'.repeat(64),
     favorite: false,
     pinned: false,
     ...(input.type === 'file' ? { file: { name: input.name } } : {}),
   };
-  return { id, meta, preview: isText ? input.text.trim().slice(0, 500) : input.name, hasThumb: input.type === 'image' };
+  const flags = isText ? { ...(input.title ? { title: input.title } : {}), ...(input.snippet ? { snippet: true } : {}) } : {};
+  return { id, meta: withFlags(meta, flags), preview: isText ? input.text.trim().slice(0, 500) : input.name, hasThumb: input.type === 'image' };
 }
 
-function matchesFlags(v: ClipView, f: ListFilter): boolean {
-  if (f.pinned !== undefined && v.meta.pinned !== f.pinned) return false;
-  return f.favorite === undefined || (v.meta.favorite || v.meta.pinned) === f.favorite;
-}
+/** Only the flags: everything else about a clip the platform has matched already. */
+const matchesFlags = (v: ClipView, { pinned, favorite, snippet }: ListFilter): boolean =>
+  matchesFilter(v.meta, { ...(pinned !== undefined ? { pinned } : {}), ...(favorite !== undefined ? { favorite } : {}), ...(snippet !== undefined ? { snippet } : {}) }, Date.now(), NOWHERE);
 
 function matches(v: ClipView, f: ListFilter): boolean {
-  if (f.kinds && !f.kinds.includes(v.meta.kind)) return false;
-  if (!matchesFlags(v, f)) return false;
+  if (!matchesFilter(v.meta, f, Date.now(), NOWHERE)) return false;
   const q = f.query?.trim().toLowerCase();
   return !q || v.preview.toLowerCase().includes(q) || !!v.meta.title?.toLowerCase().includes(q);
 }
@@ -51,16 +52,14 @@ function matches(v: ClipView, f: ListFilter): boolean {
 export function optimistic(inner: ClipplyClient): ClipplyClient {
   const adds = new Map<string, { view: ClipView; thumb: Uint8Array | null }>();
   const hidden = new Map<string, number>();
-  const flags = new Map<string, { token: number; flags: Flags }>();
+  const flags = new Map<string, { token: number; flags: ClipFlags }>();
   const listeners = new Set<() => void>();
   let seq = 0;
   const emit = (): void => listeners.forEach((l) => l());
 
   const overlay = (v: ClipView): ClipView => {
     const f = flags.get(v.id)?.flags;
-    if (!f) return v;
-    const defined = Object.fromEntries(Object.entries(f).filter(([, x]) => x !== undefined));
-    return { ...v, meta: { ...v.meta, ...defined } };
+    return f ? { ...v, meta: withFlags(v.meta, f) } : v;
   };
 
   return {
@@ -70,6 +69,7 @@ export function optimistic(inner: ClipplyClient): ClipplyClient {
     openLink: (link) => inner.openLink(link),
     copy: (id) => inner.copy(id),
     copyText: (text) => inner.copyText(text),
+    pasteInOrder: (ids) => inner.pasteInOrder(ids),
     copyImageTypes: inner.copyImageTypes,
     copyImage: (data, mime) => inner.copyImage(data, mime),
     recognizeText: (id, languages) => inner.recognizeText(id, languages),

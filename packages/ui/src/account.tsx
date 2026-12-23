@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
-import { CloudOff, KeyRound, Laptop, LogOut, Pause, Pencil, Play, QrCode, RefreshCw, ScanLine, ShieldCheck, Smartphone, Trash, type LucideProps } from 'lucide-react';
+import { CloudOff, KeyRound, Laptop, LogOut, Pause, Play, QrCode, RefreshCw, ScanLine, ShieldCheck, Smartphone, Trash, UserRound, type LucideProps } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 import type { SignInInput } from '@clipply/shared-schemas';
 import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
-import { buttonClass, SettingsSection } from './settings';
+import { RenameButton, RenameForm, rowButton } from './rename';
+import { buttonClass, Segmented, SettingsSection } from './settings';
 import { Spinner } from './components';
 import { formatRelative } from './time';
 import { busyClick } from './hooks';
@@ -21,6 +22,8 @@ export interface AccountClient {
   /** A connected device's one-time code for a new device to sign in with (15 minutes). */
   joinCode(): Promise<{ code: string; expiresAt: number }>;
   signOut(): Promise<void>;
+  /** For every device of the account; it is also the name to sign in with. */
+  renameAccount(name: string): Promise<void>;
   syncNow(): Promise<void>;
   /** `approved`: the server already authorized this device; only the codes are left to compare. */
   /** `rejoin`: this device was connected but missed too many device-list changes to verify the new key itself. */
@@ -187,20 +190,7 @@ function Enrollment({ account }: { account: AccountClient }) {
   return (
     <Card>
       <h2 className="text-base font-semibold text-ink">Connect this device to your encrypted history</h2>
-      <div role="radiogroup" aria-label="How to connect" className="grid grid-cols-2 gap-0.5 rounded-xl border border-line bg-surface p-1">
-        {([['device', 'Another device'], ['recovery', 'Recovery key']] as const).map(([m, label]) => (
-          <button
-            key={m}
-            type="button"
-            role="radio"
-            aria-checked={mode === m}
-            onClick={() => setMode(m)}
-            className={`rounded-lg px-3 py-1.5 text-sm whitespace-nowrap transition-colors ${mode === m ? 'bg-raised font-medium text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Segmented label="How to connect" value={mode} onChange={setMode} options={[{ value: 'device', label: 'Another device' }, { value: 'recovery', label: 'Recovery key' }]} />
       {mode === 'device' ? (
         pending?.paired ? (
           <p role="status" className="flex items-center gap-2 text-sm text-muted">
@@ -250,12 +240,18 @@ function Enrollment({ account }: { account: AccountClient }) {
   );
 }
 
+/** When the device was last here; older servers do not say whether it is active. */
+function activityText(device: DeviceInfo, now: number): string {
+  if (device.active) return 'Active now';
+  if (device.active === false) return `Last active ${formatRelative(Math.max(device.lastSeenAt, device.lastSyncAt ?? 0), now)}`;
+  return device.lastSyncAt !== undefined ? `Synced ${formatRelative(device.lastSyncAt, now)}` : `Seen ${formatRelative(device.lastSeenAt, now)}`;
+}
+
 function DeviceRow(props: { device: DeviceInfo; account: AccountClient; onChanged: () => void; onRecoveryKey: (key: string) => void; canManage: boolean }) {
   const { device, account, onChanged, canManage } = props;
   const [code, setCode] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(device.name);
   const [error, setError] = useState<string | null>(null);
   const Icon = device.platform === 'android' ? Smartphone : Laptop;
   const pending = device.status === 'pending';
@@ -263,7 +259,6 @@ function DeviceRow(props: { device: DeviceInfo; account: AccountClient; onChange
     setError(null);
     fn().then(onChanged, (e: unknown) => setError(message(e)));
   };
-  const iconButton = 'flex size-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors';
   const now = Date.now();
 
   return (
@@ -274,36 +269,29 @@ function DeviceRow(props: { device: DeviceInfo; account: AccountClient; onChange
         </span>
         <div className="min-w-0 flex-1">
           {renaming ? (
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
+            <RenameForm
+              label="Device name"
+              name={device.name}
+              onCancel={() => setRenaming(false)}
+              onSave={(name) => {
                 setRenaming(false);
                 run(() => account.rename(device.id, name))();
               }}
-            >
-              <input aria-label="Device name" autoFocus value={name} onChange={(e) => setName(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm" />
-              <button type="submit" className={buttonClass.primary}>Save</button>
-            </form>
+            />
           ) : (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-[0.9375rem] font-medium break-words text-ink">{device.name}</span>
               {device.isThisDevice && <span className="text-xs text-muted">This device</span>}
             </p>
           )}
-          <p className={`mt-0.5 text-xs ${pending ? 'font-medium text-accent' : 'text-muted'}`}>
-            {pending
-              ? 'Waiting for approval'
-              : device.lastSyncAt !== undefined
-                ? `Synced ${formatRelative(device.lastSyncAt, now)}`
-                : `Seen ${formatRelative(device.lastSeenAt, now)}`}
+          <p className={`mt-0.5 flex items-center gap-1.5 text-xs ${pending ? 'font-medium text-accent' : device.active ? 'text-ink' : 'text-muted'}`}>
+            {device.active && !pending && <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent" />}
+            {pending ? 'Waiting for approval' : activityText(device, now)}
           </p>
         </div>
         {!renaming && (
           <div className="flex shrink-0 items-center">
-            <button type="button" aria-label={`Rename ${device.name}`} title="Rename" onClick={() => setRenaming(true)} className={`${iconButton} hover:bg-surface hover:text-ink`}>
-              <Pencil aria-hidden className="size-4" />
-            </button>
+            <RenameButton name={device.name} onClick={() => setRenaming(true)} />
             {canManage && device.status === 'authorized' && !device.isThisDevice && (
               <button
                 type="button"
@@ -312,7 +300,7 @@ function DeviceRow(props: { device: DeviceInfo; account: AccountClient; onChange
                 onClick={() => {
                   if (window.confirm(`Remove ${device.name}? It loses access immediately, and the encryption key is rotated so it cannot read anything copied from now on.`)) run(() => account.revoke(device.id).then((r) => r.recoveryKey && props.onRecoveryKey(r.recoveryKey)))();
                 }}
-                className={`${iconButton} hover:bg-danger/10 hover:text-danger`}
+                className={`${rowButton} hover:bg-danger/10 hover:text-danger`}
               >
                 <Trash aria-hidden className="size-4" />
               </button>
@@ -585,17 +573,30 @@ const DOT: Record<AccountStatus['sync']['state'], string> = {
 };
 
 /** Who is signed in and how sync stands; the actions that apply right now sit underneath. */
-function AccountHeader({ status, account, onError }: { status: AccountStatus; account: AccountClient; onError: (m: string) => void }) {
+function AccountHeader({ status, account, onError }: { status: AccountStatus; account: AccountClient; onError: (m: string | null) => void }) {
   const ready = status.vault === 'ready';
   const paused = status.sync.state === 'paused';
   const name = status.accountName ?? '';
+  const [renaming, setRenaming] = useState(false);
   return (
-    <section className="rounded-2xl border border-line bg-raised p-4 sm:p-5">
+    <SettingsSection title="Account" description={renaming ? 'Use the new name when you next sign in with the server password.' : 'Shared by all your devices.'}>
       <div className="flex items-center gap-3.5">
-        <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface text-base font-medium text-ink uppercase ring-1 ring-line">{name.charAt(0) || '?'}</span>
+        <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface text-muted"><UserRound className="size-5" /></span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-medium text-ink" title={name}>{name}</p>
-          <p className={`mt-0.5 flex items-center gap-2 text-sm ${status.sync.state === 'error' ? 'text-danger' : 'text-muted'}`}>
+          {renaming ? (
+            <RenameForm
+              label="Account name"
+              name={name}
+              onCancel={() => setRenaming(false)}
+              onSave={(next) => {
+                onError(null);
+                account.renameAccount(next).then(() => setRenaming(false), (e: unknown) => onError(message(e)));
+              }}
+            />
+          ) : (
+            <p className="truncate text-[0.9375rem] font-medium text-ink" title={name}>{name}</p>
+          )}
+          <p className={`mt-0.5 flex items-center gap-1.5 text-xs ${status.sync.state === 'error' ? 'text-danger' : 'text-muted'}`}>
             {ready && <span aria-hidden className={`size-2 shrink-0 rounded-full ${DOT[status.sync.state]}`} />}
             <span className="min-w-0">
               {ready ? syncLabel(status) : status.vault === 'needs_enrollment' ? 'Not connected yet' : status.vault === 'removed' ? 'Removed from your account' : 'Setting up…'}
@@ -603,16 +604,17 @@ function AccountHeader({ status, account, onError }: { status: AccountStatus; ac
             </span>
           </p>
         </div>
+        {ready && !renaming && <RenameButton name="account" onClick={() => setRenaming(true)} />}
       </div>
       {ready && (
-        <div className="mt-4 flex gap-2 *:flex-1">
+        <div className="flex gap-2 *:flex-1">
           {!paused && <Button onClick={() => void account.syncNow()}><RefreshCw aria-hidden className={`size-4 ${status.sync.state === 'syncing' ? 'animate-spin' : ''}`} /> Sync now</Button>}
           <Button onClick={() => void account.setSyncPaused(!paused).catch((e: unknown) => onError(message(e)))}>
             {paused ? <><Play aria-hidden className="size-4" /> Resume sync</> : <><Pause aria-hidden className="size-4" /> Pause sync</>}
           </Button>
         </div>
       )}
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -688,6 +690,8 @@ function SignInForm({ account, busy, onSignIn, onError }: { account: AccountClie
   );
 }
 
+const ACTIVITY_REFRESH_MS = 30_000;
+
 /** Account + devices screen shared by desktop and Android. */
 export function DevicesPanel({ account }: { account: AccountClient }) {
   const status = useAccountStatus(account);
@@ -705,6 +709,15 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
   // Reload when a device starts or stops waiting, so it appears here without reopening the screen.
   const requestIds = status?.joinRequests?.map((d) => d.id).join() ?? '';
   useEffect(loadDevices, [loadDevices, status?.vault, requestIds]);
+  // Keeps "Active now" true while the screen is open. Unreachable server: nobody is known to be active.
+  useEffect(() => {
+    if (!status?.signedIn) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      account.devices().then(setDevices, () => setDevices((list) => list?.map((d) => (d.active ? { ...d, active: false } : d)) ?? null));
+    }, ACTIVITY_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [account, status?.signedIn]);
 
   if (!status) return <div aria-busy="true" className="h-28 animate-pulse rounded-2xl bg-raised" />;
   if (!status.configured) {
@@ -768,7 +781,7 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
         <Card><p className="text-sm text-danger">This device was removed from your account. To reconnect it, sign out (this clears the history on this device) and sign in again, then approve it from a connected device.</p></Card>
       )}
       {status.signedIn && devices && (
-        <SettingsSection title={`Your devices (${shown.length})`} description="Clipply only knows when each device last reached the server, not whether it is online now.">
+        <SettingsSection title={`Your devices (${shown.length})`} description="Active means Clipply is running there and connected. Phones count only while the app is open.">
           {/* Removed devices stay on the server as tombstones (blocking re-registration) until purged; not worth showing. */}
           {shown.map((d) => (
             <DeviceRow key={d.id} device={d} account={account} canManage={ready} onChanged={loadDevices} onRecoveryKey={(key) => setRecoveryKey({ key, replaced: true })} />

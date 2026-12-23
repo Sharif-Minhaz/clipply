@@ -6,7 +6,7 @@ import type { Store } from './db';
 import { errorHandler, HttpError } from './errors';
 import { auth, requireAuthorizedDevice } from './middleware/auth';
 import { rateLimit } from './middleware/rateLimit';
-import { authRoutes } from './modules/auth/routes';
+import { accountRoutes, authRoutes } from './modules/auth/routes';
 import { clipboardRoutes } from './modules/clipboard/routes';
 import { deviceRoutes } from './modules/devices/routes';
 import { runGc } from './modules/maintenance/gc';
@@ -69,6 +69,7 @@ export function createApp(d: AppDeps): Express {
   const authed = Router();
   authed.use(auth(store, config.JWT_SECRET, now));
   authed.use(rateLimit(store, 'api', 600, 60, now));
+  authed.use('/account', accountRoutes(store));
   authed.use('/devices', deviceRoutes(store, now));
   authed.use('/vault', rateLimit(store, 'vault', 60, 60, now), vaultRoutes(store, now));
   authed.use('/sync', requireAuthorizedDevice, syncRoutes(store, now, destroyBlob));

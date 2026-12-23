@@ -69,6 +69,8 @@
             <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
         </service>
 
+        <receiver android:name=".PasteQueueReceiver" android:exported="false" />
+
         <provider
             android:name=".ClipImageProvider"
             android:authorities="${applicationId}.clipimage"
@@ -90,6 +92,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- In-app update: hands a downloaded release APK to the system installer (the user confirms). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Only requested when the user first chooses Paste in order: the notification offers the next clip. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only requested when the user turns on screenshot import. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
