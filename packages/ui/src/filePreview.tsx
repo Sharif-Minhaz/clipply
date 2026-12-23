@@ -180,7 +180,7 @@ function CsvPreview({ bytes }: { bytes: Uint8Array }) {
         <table className="min-w-full border-collapse text-sm text-ink">
           {head && (
             <thead className="sticky top-0 bg-raised">
-              <tr>{cells.map((i) => <th key={i} scope="col" dir="auto" className="border border-line px-3 py-2 text-left font-semibold whitespace-nowrap">{head[i] ?? ''}</th>)}</tr>
+              <tr>{cells.map((i) => <th key={i} scope="col" dir="auto" className="border border-line px-3 py-2 text-left font-medium whitespace-nowrap">{head[i] ?? ''}</th>)}</tr>
             </thead>
           )}
           <tbody>
@@ -250,7 +250,7 @@ function PdfPage({ pdf, number }: { pdf: Pdf; number: number }) {
       el.replaceChildren();
     };
   }, [near, pdf, number]);
-  return <div ref={box} role="img" aria-label={`Page ${number} of ${pdf.pages}`} style={{ aspectRatio: ratio }} className="mx-auto w-full max-w-3xl bg-white shadow-md" />;
+  return <div ref={box} role="img" aria-label={`Page ${number} of ${pdf.pages}`} style={{ aspectRatio: ratio }} className="mx-auto w-full max-w-3xl bg-white shadow-card" />;
 }
 
 /** Shown instead of downloading a large file right away. */

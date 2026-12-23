@@ -109,7 +109,7 @@ export function dragHandle(s: Shape, i: number, p: Point): Shape {
   return { ...s, a: handles(s)[3 - i]!, b: p };
 }
 
-export const TEXT_FONT = '"Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif';
+export const TEXT_FONT = '"Geist Variable", ui-sans-serif, system-ui, sans-serif';
 
 /** The canvas font of a text mark of stroke `width`. */
 export const textFont = (width: number): string => `600 ${textSize(width)}px ${TEXT_FONT}`;

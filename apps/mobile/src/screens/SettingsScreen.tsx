@@ -17,7 +17,7 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
 
   return (
     <Page title="Settings" aside={<>Clipply <AppVersion client={rt.updates} className="tabular-nums" /></>}>
-      {note && <p role="status" className="rounded-xl bg-clip/15 px-4 py-3 text-sm">{note}</p>}
+      {note && <p role="status" className="rounded-xl bg-accent/15 px-4 py-3 text-sm">{note}</p>}
       <SettingsSection title="Appearance">
         <SettingRow label="Theme"><ThemeSwitcher /></SettingRow>
       </SettingsSection>
@@ -49,17 +49,16 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
       <SettingsSection title="Backup" description="Save your history to an encrypted file, or bring one back in.">
         <BackupPanel actions={rt} />
       </SettingsSection>
-      <SettingsSection title="Updates" description="New versions are published on GitHub Releases only. Clipply tells you when one is out; you download and install it yourself.">
+      <SettingsSection title="Updates">
         <UpdatePanel client={rt.updates} autoCheck={s.checkUpdates} onAutoCheck={(v) => update({ checkUpdates: v })} />
       </SettingsSection>
-      <SettingsSection title="Problem log" description="Errors and sync activity are kept on this phone only, without the content of your clips. Save a copy to look into a problem.">
-        <button type="button" onClick={() => void rt.saveLog().then((saved) => saved && setNote('Log saved.'), (e: unknown) => setNote(friendlyError(e)))} className={buttonClass.plain}>Save log file</button>
+      <SettingsSection title="Problem log">
+        <SettingRow label="Errors and sync activity" hint="Never includes your clips.">
+          <button type="button" onClick={() => void rt.saveLog().then((saved) => saved && setNote('Log saved.'), (e: unknown) => setNote(friendlyError(e)))} className={buttonClass.plain}>Save log file</button>
+        </SettingRow>
       </SettingsSection>
       <SettingsSection title="Battery">
-        <p className="text-sm leading-relaxed text-muted">
-          Nothing runs in the background. Clips saved while Clipply is closed upload in one batch once you are online. Clips from your other
-          devices arrive when you open the app.
-        </p>
+        <p className="text-sm text-muted">Clips from your other devices arrive when you open Clipply.</p>
       </SettingsSection>
     </Page>
   );

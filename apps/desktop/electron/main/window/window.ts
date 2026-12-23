@@ -17,7 +17,7 @@ export function createMainWindow(opts: WindowOptions): BrowserWindow {
     minWidth: 560,
     minHeight: 420,
     show: false,
-    backgroundColor: '#f3f7f7',
+    backgroundColor: '#f7f8f8',
     title: 'Clipply',
     icon: opts.icon,
     autoHideMenuBar: true,

@@ -95,11 +95,11 @@ function ActionRow(props: { icon: ComponentType<LucideProps>; label: string; hin
       {...(props.pressed !== undefined ? { 'aria-pressed': props.pressed } : {})}
       className="flex w-full items-center gap-3.5 text-left transition-colors hover:bg-surface/70 aria-disabled:opacity-50"
     >
-      <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${danger ? 'bg-danger/10 text-danger' : 'bg-surface text-accent'}`}>
+      <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${danger ? 'bg-danger/10 text-danger' : 'bg-surface text-muted'}`}>
         <Icon className="size-5" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className={`block text-sm font-semibold ${danger ? 'text-danger' : 'text-ink'}`}>{props.label}</span>
+        <span className={`block text-sm font-medium ${danger ? 'text-danger' : 'text-ink'}`}>{props.label}</span>
         {props.hint && <span className="mt-0.5 block text-xs text-muted">{props.hint}</span>}
       </span>
     </button>
@@ -136,7 +136,7 @@ function RecoveryKeyNotice({ recoveryKey, replaced, onDone }: { recoveryKey: str
   return (
     <div role="dialog" aria-modal="true" aria-label="Your recovery key" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6">
       <div className="max-w-lg space-y-4 rounded-2xl border border-line bg-surface p-6">
-        <h2 className="flex items-center gap-2 text-lg font-semibold"><KeyRound aria-hidden className="size-5 text-accent" /> Save your {replaced ? 'new ' : ''}recovery key</h2>
+        <h2 className="flex items-center gap-2 text-lg font-medium"><KeyRound aria-hidden className="size-5 text-accent" /> Save your {replaced ? 'new ' : ''}recovery key</h2>
         <p className="text-sm text-muted">
           This is the only way to open your encrypted history if you lose all your devices. Clipply and its server cannot recover it.
           Write it down and keep it somewhere safe. It is shown only once.{replaced && ' Your previous recovery key no longer works.'}
@@ -144,7 +144,7 @@ function RecoveryKeyNotice({ recoveryKey, replaced, onDone }: { recoveryKey: str
         <p className="rounded-lg bg-raised p-3 text-center font-mono text-sm break-all select-all">{recoveryKey}</p>
         <label className="block text-sm">
           Type the last group (<span className="text-muted">5 characters</span>) to confirm you saved it
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-raised px-2 py-1 font-mono uppercase" />
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-raised px-2 py-1 font-mono uppercase" />
         </label>
         <Button tone="primary" disabled={crockford(typed) !== lastGroup} onClick={onDone}>I saved my recovery key</Button>
       </div>
@@ -186,7 +186,7 @@ function Enrollment({ account }: { account: AccountClient }) {
 
   return (
     <Card>
-      <h2 className="text-base font-bold text-ink">Connect this device to your encrypted history</h2>
+      <h2 className="text-base font-semibold text-ink">Connect this device to your encrypted history</h2>
       <div role="radiogroup" aria-label="How to connect" className="grid grid-cols-2 gap-0.5 rounded-xl border border-line bg-surface p-1">
         {([['device', 'Another device'], ['recovery', 'Recovery key']] as const).map(([m, label]) => (
           <button
@@ -195,7 +195,7 @@ function Enrollment({ account }: { account: AccountClient }) {
             role="radio"
             aria-checked={mode === m}
             onClick={() => setMode(m)}
-            className={`rounded-lg px-3 py-1.5 text-sm whitespace-nowrap transition-colors ${mode === m ? 'bg-raised font-semibold text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
+            className={`rounded-lg px-3 py-1.5 text-sm whitespace-nowrap transition-colors ${mode === m ? 'bg-raised font-medium text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
           >
             {label}
           </button>
@@ -240,7 +240,7 @@ function Enrollment({ account }: { account: AccountClient }) {
             value={key}
             onChange={(e) => setKey(e.target.value)}
             placeholder="XXXXX-XXXXX-…"
-            className="w-full rounded-md border border-line bg-surface px-2 py-1.5 font-mono text-sm uppercase"
+            className="w-full rounded-lg border border-line bg-surface px-2 py-1.5 font-mono text-sm uppercase"
           />
           <Button tone="primary" busy={busy} disabled={key.trim().length < 50} onClick={() => void run(() => account.recover(key))}>Recover</Button>
         </div>
@@ -269,7 +269,7 @@ function DeviceRow(props: { device: DeviceInfo; account: AccountClient; onChange
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3.5">
-        <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${device.isThisDevice || pending ? 'bg-clip/15 text-accent' : 'bg-surface text-muted'}`}>
+        <span aria-hidden className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${pending ? 'bg-accent/10 text-accent' : 'bg-surface text-muted'}`}>
           <Icon className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
@@ -287,11 +287,11 @@ function DeviceRow(props: { device: DeviceInfo; account: AccountClient; onChange
             </form>
           ) : (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-[0.9375rem] font-semibold break-words text-ink">{device.name}</span>
-              {device.isThisDevice && <span className="rounded-md bg-clip/15 px-1.5 py-0.5 text-xs font-semibold text-accent">This device</span>}
+              <span className="text-[0.9375rem] font-medium break-words text-ink">{device.name}</span>
+              {device.isThisDevice && <span className="text-xs text-muted">This device</span>}
             </p>
           )}
-          <p className={`mt-0.5 text-xs ${pending ? 'font-semibold text-accent' : 'text-muted'}`}>
+          <p className={`mt-0.5 text-xs ${pending ? 'font-medium text-accent' : 'text-muted'}`}>
             {pending
               ? 'Waiting for approval'
               : device.lastSyncAt !== undefined
@@ -380,9 +380,9 @@ export function SyncButton({ account }: { account: AccountClient }) {
       {...busyClick(syncing, () => void account.syncNow())}
       title={syncLabel(status)}
       aria-label={syncing ? 'Syncing' : `Sync now. ${syncLabel(status)}`}
-      className="flex size-10 shrink-0 items-center justify-center rounded-full bg-raised text-ink shadow-card ring-1 ring-line/60 hover:text-accent aria-disabled:opacity-80 in-data-hero:size-10 in-data-hero:rounded-full in-data-hero:bg-white/12 in-data-hero:text-white in-data-hero:shadow-none in-data-hero:ring-white/20 in-data-hero:backdrop-blur in-data-hero:hover:bg-white/20"
+      className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-raised text-muted ring-1 ring-line transition-colors hover:text-ink max-sm:size-11 aria-disabled:opacity-80"
     >
-      <RefreshCw aria-hidden className={`size-4.5 ${syncing ? 'animate-spin' : ''} ${status.sync.state === 'error' || status.sync.state === 'offline' ? 'text-danger in-data-hero:text-red-200' : ''}`} />
+      <RefreshCw aria-hidden className={`size-4 ${syncing ? 'animate-spin' : ''} ${status.sync.state === 'error' || status.sync.state === 'offline' ? 'text-danger' : ''}`} />
     </button>
   );
 }
@@ -414,7 +414,7 @@ export function QrSvg({ text, label }: { text: string; label: string }) {
 }
 
 /** Where a connected phone scans a new device's QR. */
-const SCAN_STEPS = <>On a connected phone, open Clipply → Devices → Add a device → <span className="font-semibold">Scan its QR code</span>, and scan this:</>;
+const SCAN_STEPS = <>On a connected phone, open Clipply → Devices → Add a device → <span className="font-medium">Scan its QR code</span>, and scan this:</>;
 
 /** Signed out: shows this device's QR and signs in as soon as a connected phone has scanned it. */
 function QrSignIn({ account, onError }: { account: AccountClient; onError: (message: string) => void }) {
@@ -539,7 +539,7 @@ function AddDevice({ account, onAdded }: { account: AccountClient; onAdded: () =
         </div>
       )}
       {connecting && <p role="status" className="flex items-center gap-2 text-sm text-muted"><Spinner /> Connecting…</p>}
-      {added && <p role="status" className="flex items-center gap-2 text-sm font-semibold text-accent"><ShieldCheck aria-hidden className="size-4" /> {added} is connected.</p>}
+      {added && <p role="status" className="flex items-center gap-2 text-sm font-medium text-accent"><ShieldCheck aria-hidden className="size-4" /> {added} is connected.</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </SettingsSection>
   );
@@ -559,8 +559,7 @@ export function PendingApprovalsBadge({ count, className = '' }: { count: number
   if (count === 0) return null;
   return (
     <span className={`relative flex ${className}`}>
-      <span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-clip opacity-50" />
-      <span aria-hidden className="relative min-w-5 rounded-full bg-clip px-1.5 text-center text-xs font-bold leading-5 text-white tabular-nums">{count}</span>
+      <span aria-hidden className="relative min-w-5 rounded-full bg-brand px-1.5 text-center text-xs font-medium leading-5 text-white tabular-nums">{count}</span>
       <span className="sr-only">, {count === 1 ? '1 device waits' : `${count} devices wait`} for approval</span>
     </span>
   );
@@ -575,14 +574,14 @@ export function JoinRequestBanner({ account, onReview }: { account: AccountClien
   return (
     <div role="status" className="flex items-center gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm text-ink">
       <ShieldCheck aria-hidden className="size-5 shrink-0 text-accent" />
-      <span className="min-w-0 flex-1"><span className="font-semibold">{who}</span> {requests.length === 1 ? 'wants' : 'want'} to join your account.</span>
+      <span className="min-w-0 flex-1"><span className="font-medium">{who}</span> {requests.length === 1 ? 'wants' : 'want'} to join your account.</span>
       <Button tone="primary" onClick={onReview}>Review</Button>
     </div>
   );
 }
 
 const DOT: Record<AccountStatus['sync']['state'], string> = {
-  idle: 'bg-accent', syncing: 'bg-clip animate-pulse', paused: 'bg-muted', offline: 'bg-muted', error: 'bg-danger', off: 'bg-muted',
+  idle: 'bg-accent', syncing: 'bg-accent animate-pulse', paused: 'bg-muted', offline: 'bg-muted', error: 'bg-danger', off: 'bg-muted',
 };
 
 /** Who is signed in and how sync stands; the actions that apply right now sit underneath. */
@@ -593,9 +592,9 @@ function AccountHeader({ status, account, onError }: { status: AccountStatus; ac
   return (
     <section className="rounded-2xl border border-line bg-raised p-4 sm:p-5">
       <div className="flex items-center gap-3.5">
-        <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-strip text-lg font-bold text-white uppercase">{name.charAt(0) || '?'}</span>
+        <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface text-base font-medium text-ink uppercase ring-1 ring-line">{name.charAt(0) || '?'}</span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-semibold text-ink" title={name}>{name}</p>
+          <p className="truncate text-base font-medium text-ink" title={name}>{name}</p>
           <p className={`mt-0.5 flex items-center gap-2 text-sm ${status.sync.state === 'error' ? 'text-danger' : 'text-muted'}`}>
             {ready && <span aria-hidden className={`size-2 shrink-0 rounded-full ${DOT[status.sync.state]}`} />}
             <span className="min-w-0">
@@ -745,14 +744,14 @@ export function DevicesPanel({ account }: { account: AccountClient }) {
       {recoveryKey && <RecoveryKeyNotice recoveryKey={recoveryKey.key} replaced={recoveryKey.replaced} onDone={() => setRecoveryKey(null)} />}
       {!status.signedIn ? (
         <Card>
-          <span aria-hidden className="flex size-12 items-center justify-center rounded-2xl bg-strip text-white"><RefreshCw className="size-6" /></span>
+          <span aria-hidden className="pad flex size-10 items-center justify-center"><RefreshCw className="size-5" /></span>
           <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-ink">Sync your clipboard across devices</h2>
+            <h2 className="text-lg font-semibold text-ink">Sync your clipboard across devices</h2>
             <p className="text-sm text-muted">
               Your clipboard is end-to-end encrypted: your server only ever sees ciphertext.
             </p>
             {/* Why sync stopped, when it did by itself (the session ran out); history on this device is kept. */}
-            {status.sync.error && <p role="status" className="text-sm font-semibold text-danger">{status.sync.error} Your clips on this device are kept.</p>}
+            {status.sync.error && <p role="status" className="text-sm font-medium text-danger">{status.sync.error} Your clips on this device are kept.</p>}
           </div>
           {status.sync.error && <p className="text-sm text-danger">{friendlyError(status.sync.error)}</p>}
           <SignInForm account={account} busy={busy} onSignIn={signIn} onError={setError} />

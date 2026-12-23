@@ -52,6 +52,19 @@ describe('censor screenshots', () => {
     rerender(<ClipplyProvider client={c}><ClipList filter={{}} /></ClipplyProvider>);
     await screen.findByRole('img', { name: 'Clipboard image' });
     expect(container.querySelector('[data-censor]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show image' })).toBeNull();
+  });
+
+  it.each(['list', 'grid'] as const)('shows and hides one image with the eye button (%s)', async (layout) => {
+    const user = userEvent.setup();
+    const c = client({ list: async () => ({ items: [view('a', 'image'), view('b', 'image')], total: 2 }), readThumb: async () => bytes('t') });
+    const { container } = render(<ClipplyProvider client={c}><ClipList filter={{}} layout={layout} censor /></ClipplyProvider>);
+    const [eye] = await screen.findAllByRole('button', { name: 'Show image' });
+    expect(eye!.nextElementSibling?.getAttribute('aria-label')).toBe(layout === 'grid' ? 'Download' : 'Save');
+    await user.click(eye!);
+    expect(container.querySelectorAll('[data-censor]')).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Hide image' }));
+    expect(container.querySelectorAll('[data-censor]')).toHaveLength(2);
   });
 });
 

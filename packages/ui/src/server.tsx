@@ -51,16 +51,16 @@ export function ServerDialog({ account, onClose }: { account: AccountClient; onC
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label="Server" className="w-full max-w-lg rounded-2xl border border-line bg-surface shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label="Server" className="w-full max-w-lg rounded-2xl border border-line bg-surface shadow-float">
         <header className="flex items-center border-b border-line px-4 py-3">
-          <span className="font-semibold text-ink">Server</span>
+          <span className="font-medium text-ink">Server</span>
           <button type="button" aria-label="Close" title="Close" onClick={onClose} className="ml-auto rounded px-2 py-1 text-muted hover:text-ink">
             <X aria-hidden className="size-4" />
           </button>
         </header>
         <div className="space-y-3 p-4">
           <p className="text-sm text-muted">Sync and devices need your own Clipply server. Without one, history stays on this device.</p>
-          <label htmlFor={id} className="block text-sm font-semibold text-ink">Server address</label>
+          <label htmlFor={id} className="block text-sm font-medium text-ink">Server address</label>
           <input
             id={id} type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://clipply.example.com" disabled={locked}
             className="w-full min-w-0 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-sm text-ink disabled:opacity-60"

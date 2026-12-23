@@ -130,10 +130,10 @@ function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClo
 
   return (
     <div className="fixed inset-0 z-50 flex bg-black/70 sm:items-center sm:justify-center sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div role="dialog" aria-modal="true" aria-label="Similar clips" className="flex h-full w-full flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-[min(85vh,52rem)] sm:max-w-3xl sm:overflow-hidden sm:rounded-2xl sm:pt-0 sm:pb-0 sm:shadow-2xl sm:ring-1 sm:ring-line">
+      <div role="dialog" aria-modal="true" aria-label="Similar clips" className="flex h-full w-full flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-[min(85vh,52rem)] sm:max-w-3xl sm:overflow-hidden sm:rounded-2xl sm:pt-0 sm:pb-0 sm:shadow-float sm:ring-1 sm:ring-line">
         <header className="flex items-center gap-2 border-b border-line py-2 pr-3 pl-1">
-          <button ref={closeRef} type="button" aria-label="Close" onClick={close} className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-ink"><X aria-hidden className="size-5" /></button>
-          <p className="min-w-0 flex-1 truncate text-base font-semibold text-ink">Similar clips ({groups.length} group{groups.length === 1 ? '' : 's'})</p>
+          <button ref={closeRef} type="button" aria-label="Close" onClick={close} className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-ink/6 hover:text-ink"><X aria-hidden className="size-5" /></button>
+          <p className="min-w-0 flex-1 truncate text-base font-medium text-ink">Similar clips ({groups.length} group{groups.length === 1 ? '' : 's'})</p>
         </header>
         {error && <p role="alert" className="px-4 py-2 text-sm text-danger">{error}</p>}
         <ul className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
@@ -173,7 +173,7 @@ function SimilarItem({ item, keep }: { item: ClipView; keep: boolean }) {
       {thumb && <img src={thumb} alt="" className="size-20 shrink-0 rounded-lg border border-line object-cover" />}
       <div className="min-w-0 flex-1 text-xs text-muted">
         <p className="flex items-center gap-1.5">
-          <span className={keep ? 'font-semibold text-accent' : ''}>{keep ? 'Keep' : 'Delete'}</span>
+          <span className={keep ? 'font-medium text-accent' : ''}>{keep ? 'Keep' : 'Delete'}</span>
           {isFavorite(meta) && <Star aria-label="Favorite" className="size-3.5 fill-accent text-accent" />}
           <span>{KIND_LABEL[meta.kind]} · {formatBytes(meta.size)} · {formatRelative(meta.createdAt, Date.now())}</span>
         </p>

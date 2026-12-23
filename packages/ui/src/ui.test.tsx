@@ -101,9 +101,9 @@ describe('shared UI', () => {
   it('renders history newest first with kind, time and source device', async () => {
     render(<ClipplyProvider client={lib.client()}><Screen /></ClipplyProvider>);
     const cards = await screen.findAllByRole('article');
-    expect(cards.map((c) => within(c).getByText(/grocery|clipply/).textContent)).toEqual(['https://clipply.dev', 'grocery list']);
-    expect(within(cards[0]!).getByText('Link')).toBeTruthy();
-    expect(within(cards[0]!).getByText('2 minutes ago').parentElement?.textContent).toBe('2 minutes ago, from Laptop');
+    expect(cards.map((c) => c.querySelector('[data-clip-primary]')!.textContent)).toEqual(['https://clipply.dev', 'grocery list']);
+    expect(within(cards[0]!).getByTitle('Link')).toBeTruthy();
+    expect(within(cards[0]!).getByText('2 minutes ago').parentElement?.textContent).toBe('Laptop · 2 minutes ago');
   });
 
   it('searches and filters by kind', async () => {
@@ -543,11 +543,12 @@ describe('keyboard, transforms and image text', () => {
     const client = lib.client(copy);
     const onOpen = vi.fn();
     render(<ClipplyProvider client={client}><ClipList filter={{}} onOpen={onOpen} /></ClipplyProvider>);
-    const card = (await screen.findByText('https://example.com/page')).closest('button')!;
+    const card = (await screen.findAllByRole('button', { name: 'Copy link item' }))[0]!;
     await user.keyboard('{Control>}');
     await user.click(card);
     await user.keyboard('{/Control}');
     expect(client.openUrl).toHaveBeenCalledWith('u');
+    expect(card.textContent).toBe('https://example.com/page');
     expect(copy).not.toHaveBeenCalled();
     await user.pointer({ keys: '[MouseRight]', target: card });
     await user.click(await screen.findByRole('menuitem', { name: 'Copy link' }));

@@ -138,8 +138,8 @@ export function fitToolbar(width: number, slot: number, flow: number, pinned: nu
   return { visible: total <= capacity ? flow : Math.max(0, capacity - pinned - 1), size: false };
 }
 
-const pill = 'flex items-center gap-1.5 rounded-full px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50 aria-disabled:opacity-50';
-const primaryPill = 'flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-50 aria-disabled:opacity-50';
+const pill = 'flex items-center gap-1.5 rounded-lg px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50 aria-disabled:opacity-50';
+const primaryPill = 'flex items-center gap-1.5 rounded-lg bg-brand px-4 py-1.5 font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-50 aria-disabled:opacity-50';
 // Style buttons keep the focus where it is, so a color picked while typing applies to that text.
 const keepFocus = (e: MouseEvent): void => e.preventDefault();
 
@@ -698,7 +698,7 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
     <div className="relative flex min-h-0 flex-1 flex-col text-sm text-muted">
       {/* Covers the editor until the image is on the clipboard; only then does it close. */}
       {busy === 'copy' && (
-        <div role="status" className="absolute inset-0 z-30 flex items-center justify-center gap-2.5 bg-surface/75 text-base font-semibold text-ink backdrop-blur-sm">
+        <div role="status" className="absolute inset-0 z-30 flex items-center justify-center gap-2.5 bg-surface/75 text-base font-medium text-ink backdrop-blur-sm">
           <Spinner className="size-5 border-accent" /> Copying image…
         </div>
       )}
@@ -741,13 +741,13 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
               </span>
             )}
             <button type="button" disabled={!sizingValid} onClick={applyResize} className={primaryPill}>Apply</button>
-            <button type="button" onClick={() => setSizing(null)} className="rounded-full px-3 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
+            <button type="button" onClick={() => setSizing(null)} className="rounded-lg px-3 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
           </>
         ) : tool === 'crop' ? (
           areaReady ? (
             <>
               <button type="button" onClick={applyCrop} className={primaryPill}><Crop aria-hidden className="size-4" /> Crop</button>
-              <button type="button" onClick={clearArea} className="rounded-full px-3 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
+              <button type="button" onClick={clearArea} className="rounded-lg px-3 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
             </>
           ) : (
             <span>Drag over the part of the image to keep. Shift makes it square.</span>
@@ -804,7 +804,7 @@ export function ImageEditor({ bytes, mime, onClose, onSaved, onCopied }: { bytes
               </button>
             )}
             {note ? (
-              <span role={note.error ? 'alert' : 'status'} className={`min-w-0 break-words ${note.error ? 'text-danger' : 'font-semibold text-accent'}`}>{note.text}</span>
+              <span role={note.error ? 'alert' : 'status'} className={`min-w-0 break-words ${note.error ? 'text-danger' : 'font-medium text-accent'}`}>{note.text}</span>
             ) : (
               hint[tool] && <span className="hidden sm:inline">{hint[tool]}</span>
             )}

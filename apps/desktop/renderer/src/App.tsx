@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
 import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, ContourLines, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PageBackdrop, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, Sparkline, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { AddClip, AppVersion, ClipList, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -45,15 +45,12 @@ export function App() {
 
   return (
     <div className="flex h-screen bg-surface text-ink">
-      <nav aria-label="Main" className="relative isolate flex w-56 shrink-0 flex-col gap-1 overflow-y-auto overflow-x-hidden bg-side px-3 py-4 text-frame-ink">
-        <ContourLines className="absolute bottom-28 left-0 -z-10 h-48 w-full text-clip opacity-70" />
-        <div className="mb-4 flex items-center gap-2.5 px-1">
-          <img src={logo} alt="" className="size-9 rounded-xl shadow-[0_8px_20px_-8px_rgb(0_0_0/0.6)]" />
-          <div className="leading-tight">
-            <span className="block text-lg font-bold tracking-tight">Clipply</span>
-            <AppVersion client={window.clipply.updates} className="text-xs text-frame-muted tabular-nums" />
-          </div>
-          <RepoLink className="ml-auto text-frame-muted hover:bg-white/10 hover:text-frame-ink" />
+      <nav aria-label="Main" className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-surface px-3 py-4">
+        <div className="mb-5 flex items-center gap-2.5 pl-1.5">
+          <img src={logo} alt="" className="size-7 rounded-md" />
+          <span className="text-base font-semibold">Clipply</span>
+          <AppVersion client={window.clipply.updates} className="text-xs text-muted tabular-nums" />
+          <RepoLink className="ml-auto text-muted hover:bg-ink/6 hover:text-ink" />
         </div>
         {NAV.map(({ tab: t, label, icon: Icon }) => (
           <button
@@ -61,16 +58,16 @@ export function App() {
             type="button"
             aria-current={tab === t ? 'page' : undefined}
             onClick={() => setTab(t)}
-            className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-[0.9375rem] transition-colors ${
-              tab === t ? 'bg-brand font-semibold text-white shadow-[0_8px_24px_-10px_var(--color-clip)] ring-1 ring-clip/60'
+            className={`flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors ${
+              tab === t ? 'bg-raised font-medium text-ink ring-1 ring-line'
               // A device waiting for approval: the tab stands out until someone looks.
-              : t === 'devices' && pendingApprovals > 0 ? 'bg-clip/15 font-semibold text-frame-ink ring-1 ring-clip/50 hover:bg-clip/25'
-              : 'text-frame-muted hover:bg-white/8 hover:text-frame-ink'
+              : t === 'devices' && pendingApprovals > 0 ? 'bg-accent/10 font-medium text-ink'
+              : 'text-muted hover:bg-ink/5 hover:text-ink'
             }`}
           >
-            <Icon aria-hidden className="size-4.5" />
+            <Icon aria-hidden strokeWidth={1.75} className="size-4" />
             {label}
-            {t === 'clipboard' && status && <span className={`ml-auto rounded-full px-2 py-0.5 text-xs tabular-nums ${tab === t ? 'bg-clip font-semibold text-frame' : 'bg-white/12 font-medium text-frame-ink'}`}>{status.items}</span>}
+            {t === 'clipboard' && status && <span className="ml-auto text-xs font-normal text-muted tabular-nums">{status.items}</span>}
             {t === 'devices' && <PendingApprovalsBadge count={pendingApprovals} className="ml-auto" />}
           </button>
         ))}
@@ -80,21 +77,19 @@ export function App() {
               type="button"
               onClick={() => void window.clipply.updateSettings({ monitoring: !status.monitoring }).then(refresh)}
               title={status.monitoring ? 'Pause watching the clipboard' : 'Resume watching the clipboard'}
-              className="block w-full space-y-2 rounded-2xl bg-frame/45 px-3 py-2.5 text-left text-xs text-frame-ink ring-1 ring-white/15 transition-colors hover:bg-frame/25"
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-ink/5"
             >
-              <span className="flex items-center gap-2">
-                <span aria-hidden className={`size-2.5 shrink-0 rounded-full ${status.monitoring ? 'bg-clip shadow-[0_0_10px_var(--color-clip)]' : 'bg-frame-muted'}`} />
-                <span className="flex-1 whitespace-nowrap">{status.monitoring ? 'Watching the clipboard' : 'Paused'}</span>
-                {status.monitoring ? <Pause aria-hidden className="size-4" /> : <Play aria-hidden className="size-4" />}
+              <span aria-hidden className={`mx-1 size-2 shrink-0 rounded-full ${status.monitoring ? 'bg-accent' : 'bg-muted/50'}`} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-ink">{status.monitoring ? 'Watching the clipboard' : 'Paused'}</span>
+                <span className="block tabular-nums">{status.activity.reduce((a, b) => a + b, 0)} in the last 24 hours</span>
               </span>
-              <Sparkline values={status.activity} className={`h-6 w-full ${status.monitoring ? 'text-clip' : 'text-frame-muted'}`} />
-              <span className="block text-frame-muted tabular-nums">{status.activity.reduce((a, b) => a + b, 0)} in the last 24 hours</span>
+              {status.monitoring ? <Pause aria-hidden strokeWidth={1.75} className="size-4" /> : <Play aria-hidden strokeWidth={1.75} className="size-4" />}
             </button>
           )}
         </div>
       </nav>
       <div className="relative isolate min-w-0 flex-1">
-      <PageBackdrop />
       <main ref={mainRef} className="h-full overflow-y-auto">
         <div className="px-6 pt-4 empty:hidden"><UpdateNotice client={window.clipply.updates} /></div>
         {tab !== 'devices' && (
@@ -153,12 +148,11 @@ function HistoryScreen({ base, empty, grid, censor }: { base: ListFilter; empty:
   const filter: ListFilter = { ...base, ...(query ? { query } : {}), ...(kinds.length ? { kinds } : {}) };
   return (
     <div className="pb-8">
-      <SearchStrip query={query} onQuery={setQuery} kinds={kinds} onKinds={setKinds} inputRef={searchRef} searchShortcut="Ctrl F" action={<SyncButton account={window.clipply.account} />} {...(base.kinds ? { kindOptions: base.kinds } : {})} />
-      <div className={`mx-auto px-6 pt-1 ${grid ? 'max-w-6xl' : 'max-w-[calc(48rem+3rem)]'}`}>
+      <SearchStrip query={query} onQuery={setQuery} kinds={kinds} onKinds={setKinds} inputRef={searchRef} searchShortcut="Ctrl F" action={<><SyncButton account={window.clipply.account} />{Object.keys(base).length === 0 && <AddClip className="shrink-0" />}</>} {...(base.kinds ? { kindOptions: base.kinds } : {})} />
+      <div className="mx-auto max-w-[calc(56rem+3rem)] px-4 pt-2 sm:px-6">
         <ClipList filter={filter} onOpen={(item, action) => setOpen({ item, action })} emptyText={empty} deviceNames={deviceNames} layout={grid ? 'grid' : 'list'} censor={censor} onPick={() => void window.clipply.hideWindow()} />
       </div>
       {open && <ItemViewer item={open.item} deviceName={deviceNames[open.item.meta.originDeviceId]} action={open.action} onClose={() => setOpen(null)} onPick={() => void window.clipply.hideWindow()} />}
-      {Object.keys(base).length === 0 && <AddClip />}
     </div>
   );
 }

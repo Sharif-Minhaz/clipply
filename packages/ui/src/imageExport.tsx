@@ -63,7 +63,7 @@ export function ImageExport({ source }: { source: () => Promise<HTMLCanvasElemen
         onPick={(v) => void run(v)}
       />
       <ActionSelect icon={SlidersHorizontal} label="Export quality" value={sizeChoice} busy={busy} groups={[{ options: SIZES }]} onPick={setSizeChoice} />
-      {note && <span role={note.error ? 'alert' : 'status'} className={`min-w-0 break-words ${note.error ? 'text-danger' : 'font-semibold text-accent'}`}>{note.text}</span>}
+      {note && <span role={note.error ? 'alert' : 'status'} className={`min-w-0 break-words ${note.error ? 'text-danger' : 'font-medium text-accent'}`}>{note.text}</span>}
     </>
   );
 }

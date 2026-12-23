@@ -3,9 +3,9 @@ import type { ReactNode } from 'react';
 /** A screen of sections (Settings, Devices): its title, an optional note on the right, then the content. */
 export function Page({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-2xl space-y-5 px-4 pt-4 pb-8 sm:px-6 sm:pt-6">
+    <div className="mx-auto max-w-2xl space-y-6 px-4 pt-5 pb-8 sm:px-6 sm:pt-6">
       <header className="flex items-baseline justify-between gap-3">
-        <h1 className="px-1 text-2xl leading-tight font-bold tracking-tight text-ink">{title}</h1>
+        <h1 className="px-1 text-xl font-semibold text-ink">{title}</h1>
         {aside && <span className="px-1 text-xs text-muted">{aside}</span>}
       </header>
       {children}
@@ -21,8 +21,8 @@ export function Page({ title, aside, children }: { title: string; aside?: ReactN
 export function SettingsSection({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h2 className="px-1 text-[0.9375rem] font-bold text-ink">{title}</h2>
-      <div className="divide-y divide-line overflow-hidden rounded-2xl bg-raised shadow-card ring-1 ring-line/60 *:px-4 *:py-2.5">{children}</div>
+      <h2 className="px-1 text-sm font-medium text-ink">{title}</h2>
+      <div className="divide-y divide-line overflow-hidden rounded-2xl bg-raised ring-1 ring-line *:px-4 *:py-3">{children}</div>
       {description && <p className="px-1 text-xs leading-relaxed text-muted">{description}</p>}
     </section>
   );
@@ -51,8 +51,8 @@ export function SwitchRow({ label, hint, checked, onChange }: { label: string; h
       </span>
       <span className="relative inline-flex shrink-0">
         <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
-        <span aria-hidden className="h-7 w-12 rounded-full bg-line transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent" />
-        <span aria-hidden className="absolute top-1 left-1 size-5 rounded-full bg-raised shadow-sm transition-transform peer-checked:translate-x-5" />
+        <span aria-hidden className="h-6 w-10 rounded-full bg-ink/20 transition-colors peer-checked:bg-brand peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent" />
+        <span aria-hidden className="absolute top-1 left-1 size-4 rounded-full bg-white transition-transform peer-checked:translate-x-4" />
       </span>
     </label>
   );
@@ -65,12 +65,12 @@ export const selectClass =
 
 /** The "Censor screenshots" switch, the same in every app. */
 export function CensorScreenshotsRow({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return <SwitchRow label="Censor screenshots" hint="Blurs images in your history. Open one to see it; copying still works." checked={checked} onChange={onChange} />;
+  return <SwitchRow label="Censor screenshots" hint="Blurs images in your history until you show or open them." checked={checked} onChange={onChange} />;
 }
 
 /** Buttons used across settings and account screens. */
 export const buttonClass = {
-  plain: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap border border-line bg-raised px-3.5 py-2 text-sm font-semibold text-ink transition-colors hover:border-muted/60 hover:bg-surface disabled:opacity-50 aria-disabled:opacity-50',
-  primary: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap bg-accent px-3.5 py-2 text-sm font-semibold text-raised transition-opacity hover:opacity-90 disabled:opacity-50 aria-disabled:opacity-50',
-  danger: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-xl whitespace-nowrap border border-danger/40 px-3.5 py-2 text-sm font-semibold text-danger transition-colors hover:bg-danger/10 disabled:opacity-50 aria-disabled:opacity-50',
+  plain: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-lg whitespace-nowrap border border-line bg-raised px-3.5 py-2 text-sm font-medium text-ink transition-colors hover:border-muted/60 hover:bg-surface disabled:opacity-50 aria-disabled:opacity-50',
+  primary: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-lg whitespace-nowrap bg-brand px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover disabled:opacity-50 aria-disabled:opacity-50',
+  danger: 'inline-flex shrink-0 items-center justify-center gap-2 rounded-lg whitespace-nowrap border border-danger/40 px-3.5 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger/10 disabled:opacity-50 aria-disabled:opacity-50',
 };

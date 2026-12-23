@@ -7,7 +7,7 @@ export function VaultProblem({ status }: { status: DesktopStatus }) {
       <div className="max-w-md space-y-4 rounded-2xl border border-line bg-raised p-6">
         {status.vault === 'no_keyring' ? (
           <>
-            <h1 className="text-lg font-semibold">No system keyring available</h1>
+            <h1 className="text-lg font-medium">No system keyring available</h1>
             <p className="text-sm text-muted">
               Clipply stores its encryption keys in your OS keyring (GNOME Keyring / KWallet). None is available
               (backend: <code>{status.keyringBackend}</code>), and Clipply will not store keys unprotected.
@@ -16,7 +16,7 @@ export function VaultProblem({ status }: { status: DesktopStatus }) {
           </>
         ) : (
           <>
-            <h1 className="text-lg font-semibold">Your encrypted history can’t be opened</h1>
+            <h1 className="text-lg font-medium">Your encrypted history can’t be opened</h1>
             <p className="text-sm text-muted">
               {status.vaultError === 'missing'
                 ? 'The key file is missing, but encrypted history exists.'

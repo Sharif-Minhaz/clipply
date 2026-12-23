@@ -18,7 +18,7 @@ import { TRANSFORMS, type TextTransform } from './transforms';
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 
 /** An outlined pill for a pane's secondary actions (Edit). */
-const pillClass = 'flex items-center gap-1.5 rounded-full px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink';
+const pillClass = 'flex items-center gap-1.5 rounded-lg px-3 py-1.5 ring-1 ring-line hover:bg-raised hover:text-ink';
 
 /**
  * One item, full screen on phones and a centred card from `sm` up: a top bar (close, kind, title,
@@ -90,8 +90,8 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
 
   const fileCard = (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <span aria-hidden className="pad flex size-20 items-center justify-center rounded-3xl [--pad:var(--kind)]"><KindIcon className="size-10" /></span>
-      <p className="max-w-full font-semibold break-words text-ink">{meta.file?.name ?? 'File'}</p>
+      <span aria-hidden className="pad flex size-20 items-center justify-center rounded-2xl"><KindIcon className="size-10" /></span>
+      <p className="max-w-full font-medium break-words text-ink">{meta.file?.name ?? 'File'}</p>
       <p className="text-sm text-muted">{formatBytes(meta.size)}</p>
     </div>
   );
@@ -102,19 +102,18 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
         role="dialog"
         aria-modal="true"
         aria-label={`${KIND_LABEL[meta.kind]} item`}
-        style={{ '--kind': `var(--color-kind-${meta.kind})` } as CSSProperties}
-        className="flex h-full w-full flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-[min(85vh,52rem)] sm:max-w-4xl sm:overflow-hidden sm:rounded-2xl sm:pt-0 sm:pb-0 sm:shadow-2xl sm:ring-1 sm:ring-line"
+        className="flex h-full w-full flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-[min(85vh,52rem)] sm:max-w-4xl sm:overflow-hidden sm:rounded-2xl sm:pt-0 sm:pb-0 sm:shadow-float sm:ring-1 sm:ring-line"
       >
         <header className="flex items-center gap-2 border-b border-line py-2 pr-1 pl-2">
           <IconButton icon={Trash} label="Delete" danger onClick={() => void remove()} />
-          <span aria-hidden className="pad flex size-10 shrink-0 items-center justify-center [--pad:var(--kind)]">
+          <span aria-hidden className="pad flex size-10 shrink-0 items-center justify-center">
             <KindIcon className="size-5" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-base font-semibold text-ink">{meta.title ?? (meta.kind === 'file' ? meta.file?.name : null) ?? KIND_LABEL[meta.kind]}</p>
+            <p className="truncate text-base font-medium text-ink">{meta.title ?? (meta.kind === 'file' ? meta.file?.name : null) ?? KIND_LABEL[meta.kind]}</p>
             <p className="line-clamp-2 text-xs break-words text-muted">{details.join(' · ')}</p>
           </div>
-          <button ref={closeRef} type="button" aria-label="Close" title="Close" onClick={onClose} className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-ink">
+          <button ref={closeRef} type="button" aria-label="Close" title="Close" onClick={onClose} className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-ink/6 hover:text-ink">
             <X aria-hidden className="size-5" />
           </button>
         </header>
@@ -150,9 +149,9 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
             <button
               type="button"
               onClick={onClose}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-ink ring-1 ring-line transition-colors hover:bg-raised sm:flex-none sm:px-6"
+              className="flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium text-ink ring-1 ring-line transition-colors hover:bg-raised sm:flex-none sm:px-4 sm:py-2"
             >
-              <X aria-hidden className="size-4.5" />
+              <X aria-hidden className="size-4" />
               Close
             </button>
             {actions.map(({ icon: Icon, label, name, onClick }, i) => (
@@ -161,11 +160,11 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
                 type="button"
                 aria-label={name}
                 onClick={onClick}
-                className={`flex flex-1 items-center justify-center gap-2 py-3 text-sm font-semibold transition [--pad:var(--kind)] hover:brightness-95 sm:flex-none sm:px-6 ${
-                  i === 0 ? 'pad-on sm:ml-auto' : 'pad'
+                className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium transition-colors sm:flex-none sm:px-4 sm:py-2 ${
+                  i === 0 ? 'bg-brand text-white hover:bg-brand-hover sm:ml-auto' : 'text-ink ring-1 ring-line hover:bg-raised'
                 }`}
               >
-                <Icon aria-hidden className="size-4.5" />
+                <Icon aria-hidden className="size-4" />
                 {label}
               </button>
             ))}
@@ -241,10 +240,10 @@ function ImagePane({ bytes, mime, alt, scanning, onEdit }: { bytes: Uint8Array; 
           )}
         </div>
         {scanning && (
-          <div role="status" className="pointer-events-none absolute inset-0 overflow-hidden bg-strip/10">
+          <div role="status" className="pointer-events-none absolute inset-0 overflow-hidden bg-brand/10">
             {/* A glowing band sweeps down the image; reduced motion keeps only the tint and the label. */}
-            <div aria-hidden className="absolute inset-0 border-b-2 border-clip bg-linear-to-b from-transparent via-clip/10 to-clip/35 shadow-[0_8px_28px_rgb(6_173_191/0.55)] motion-safe:animate-scan motion-reduce:hidden" />
-            <span className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-frame/85 px-4 py-2 text-sm font-semibold whitespace-nowrap text-frame-ink shadow-lg">
+            <div aria-hidden className="absolute inset-0 border-b-2 border-accent bg-linear-to-b from-transparent via-accent/10 to-accent/35 motion-safe:animate-scan motion-reduce:hidden" />
+            <span className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-frame/85 px-4 py-2 text-sm font-medium whitespace-nowrap text-frame-ink shadow-float">
               <Spinner className="size-4 border-frame-ink" /> Scanning for text…
             </span>
           </div>
@@ -297,10 +296,10 @@ function TextPane({ id, text, mono, rich, onSaved }: { id: string; text: string;
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-sm text-muted">
         {editing ? (
           <>
-            <button type="button" {...busyClick(saving, () => void save())} className="flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 font-semibold text-white aria-disabled:opacity-50">
+            <button type="button" {...busyClick(saving, () => void save())} className="flex items-center gap-1.5 rounded-lg bg-brand px-4 py-1.5 font-medium text-white aria-disabled:opacity-50">
               <Save aria-hidden className="size-4" /> Save
             </button>
-            <button type="button" onClick={() => { setDraft(text); setEditing(false); }} className="rounded-full px-4 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
+            <button type="button" onClick={() => { setDraft(text); setEditing(false); }} className="rounded-lg px-4 py-1.5 hover:bg-raised hover:text-ink">Cancel</button>
           </>
         ) : (
           <button type="button" onClick={() => setEditing(true)} className={pillClass}>
@@ -308,9 +307,9 @@ function TextPane({ id, text, mono, rich, onSaved }: { id: string; text: string;
           </button>
         )}
         {rich && !editing && (
-          <div role="group" aria-label="View" className="flex rounded-full ring-1 ring-line">
+          <div role="group" aria-label="View" className="flex rounded-lg ring-1 ring-line">
             {[false, true].map((s) => (
-              <button key={String(s)} type="button" aria-pressed={source === s} onClick={() => setSource(s)} className={`rounded-full px-3 py-1.5 ${source === s ? 'bg-raised font-semibold text-ink' : 'hover:text-ink'}`}>
+              <button key={String(s)} type="button" aria-pressed={source === s} onClick={() => setSource(s)} className={`rounded-lg px-3 py-1.5 ${source === s ? 'bg-raised font-medium text-ink' : 'hover:text-ink'}`}>
                 {s ? 'Source' : 'Formatted'}
               </button>
             ))}
@@ -441,17 +440,17 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow, onEdit }: { id:
         {/* One row on a phone: the actions there show only their icons (Copy keeps a word). */}
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-muted">
           <ScanText aria-hidden className="size-4 shrink-0" />
-          <span className="font-semibold text-ink">Text<span className="max-sm:hidden"> in image</span></span>
+          <span className="font-medium text-ink">Text<span className="max-sm:hidden"> in image</span></span>
           <span className="ml-auto flex items-center justify-end gap-1.5">
             <ScanLanguagePicker value={language} busy={scanning} onChange={(v) => void pickLanguage(v)} />
             {text === '' && !scanning && <span>No text found</span>}
             {text !== undefined && (
-              <button type="button" aria-label="Scan again" title="Scan again" {...busyClick(scanning, () => void copyText(true))} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink aria-disabled:opacity-50 max-sm:px-2">
+              <button type="button" aria-label="Scan again" title="Scan again" {...busyClick(scanning, () => void copyText(true))} className="flex items-center gap-1.5 rounded-lg px-3 py-1 hover:bg-raised hover:text-ink aria-disabled:opacity-50 max-sm:px-2">
                 <RefreshCw aria-hidden className="size-4" /> <span className="max-sm:hidden">Scan again</span>
               </button>
             )}
             {open && (
-              <button type="button" aria-label="Close text" title="Close text" onClick={() => setShown(false)} className="flex items-center gap-1.5 rounded-full px-3 py-1 hover:bg-raised hover:text-ink max-sm:px-2">
+              <button type="button" aria-label="Close text" title="Close text" onClick={() => setShown(false)} className="flex items-center gap-1.5 rounded-lg px-3 py-1 hover:bg-raised hover:text-ink max-sm:px-2">
                 <X aria-hidden className="size-4" /> <span className="max-sm:hidden">Close</span>
               </button>
             )}
@@ -461,7 +460,7 @@ function ImageView({ id, bytes, mime, alt, initialText, scanNow, onEdit }: { id:
                 aria-label={scanning ? 'Scanning…' : copied ? 'Copied' : 'Copy text'}
                 {...busyClick(scanning, () => void copyText())}
                 disabled={text !== undefined && !draft.trim()}
-                className="flex items-center gap-1.5 rounded-full px-3 py-1 whitespace-nowrap ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50 aria-disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-lg px-3 py-1 whitespace-nowrap ring-1 ring-line hover:bg-raised hover:text-ink disabled:opacity-50 aria-disabled:opacity-50"
               >
                 {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
                 {scanning ? 'Scanning…' : copied ? 'Copied' : <>Copy<span className="max-sm:hidden"> text</span></>}
@@ -513,7 +512,7 @@ function QrBar({ bytes, mime }: { bytes: Uint8Array; mime: string }) {
   return (
     <section aria-label="QR code" className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-sm text-muted">
       <QrCode aria-hidden className="size-4 shrink-0" />
-      <span className="font-semibold text-ink">QR code</span>
+      <span className="font-medium text-ink">QR code</span>
       <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink" title={code}>{code}</span>
       {isWebLink(code) && (
         <button type="button" onClick={run(() => client.openLink(code))} className={pillClass}>

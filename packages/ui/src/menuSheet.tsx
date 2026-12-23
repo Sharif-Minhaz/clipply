@@ -29,7 +29,7 @@ export function MenuSheet({ title, mono, items, onClose }: { title: string; mono
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="menu" aria-label={title} className="max-h-[80vh] w-full animate-pop overflow-y-auto rounded-t-2xl bg-raised p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] text-ink shadow-float sm:w-80 sm:rounded-2xl sm:pb-2">
-        <p className={`truncate px-3 py-2 text-xs text-muted ${mono ? 'font-mono' : 'font-semibold'}`} title={title}>{title}</p>
+        <p className={`truncate px-3 py-2 text-xs text-muted ${mono ? 'font-mono' : 'font-medium'}`} title={title}>{title}</p>
         {items.map(({ label, icon: Icon, run, active, disabled, hint }, i) => (
           <button
             key={label}
@@ -42,7 +42,7 @@ export function MenuSheet({ title, mono, items, onClose }: { title: string; mono
               onClose();
               run();
             }}
-            className={`flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-surface focus-visible:bg-surface disabled:opacity-40 ${active ? 'font-semibold' : ''}`}
+            className={`flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-surface focus-visible:bg-surface disabled:opacity-40 ${active ? 'font-medium' : ''}`}
           >
             <span aria-hidden className={`flex size-9 shrink-0 items-center justify-center ${active ? 'pad-on' : 'pad'}`}><Icon className="size-4.5" /></span> {label}
             {hint && <kbd className="ml-auto hidden font-sans text-xs text-muted sm:inline">{hint}</kbd>}

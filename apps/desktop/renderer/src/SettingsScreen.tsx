@@ -36,7 +36,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
 
   return (
     <Page title="Settings" aside={<>Clipply <AppVersion client={window.clipply.updates} className="tabular-nums" /></>}>
-      {message && <p role="status" className="rounded-xl bg-clip/15 px-4 py-3 text-sm text-ink">{message}</p>}
+      {message && <p role="status" className="rounded-xl bg-accent/15 px-4 py-3 text-sm text-ink">{message}</p>}
 
       <SettingsSection title="Appearance">
         <SettingRow label="Theme"><ThemeSwitcher /></SettingRow>
@@ -114,12 +114,12 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
         <SwitchRow label="Keep running in the tray when the window is closed" checked={settings.closeToTray} onChange={(v) => void update({ closeToTray: v })} />
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
           <span className="text-sm font-medium">
-            Open Clipply with <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-semibold">Super</kbd>{' + '}
-            <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-semibold">V</kbd>
+            Open Clipply with <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-medium">Super</kbd>{' + '}
+            <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-medium">V</kbd>
             {status?.session === 'wayland' && <span className="mt-0.5 block text-xs font-normal text-muted">Added as a GNOME custom shortcut. GNOME’s notification list moves to Super + M.</span>}
           </span>
           {status?.gnomeShortcut ? (
-            <span className="text-sm font-semibold text-accent">Ready</span>
+            <span className="text-sm font-medium text-accent">Ready</span>
           ) : status?.session === 'wayland' ? (
             <button
               type="button"
@@ -142,7 +142,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Updates" description="New versions are published on GitHub Releases only. Clipply tells you when one is out; you download it yourself.">
+      <SettingsSection title="Updates">
         <UpdatePanel client={window.clipply.updates} autoCheck={settings.checkUpdates} onAutoCheck={(v) => void update({ checkUpdates: v })} />
       </SettingsSection>
 

@@ -46,7 +46,7 @@ export function ThemeSwitcher() {
               setChoice(c.value);
               applyTheme(c.value);
             }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors ${on ? 'bg-raised font-semibold text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors ${on ? 'bg-raised font-medium text-ink shadow-sm' : 'text-muted hover:text-ink'}`}
           >
             <Icon aria-hidden className={`size-4 ${on ? 'text-accent' : ''}`} />
             {c.label}

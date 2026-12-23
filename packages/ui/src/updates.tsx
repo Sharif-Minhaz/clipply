@@ -65,8 +65,8 @@ function useInstall(client: UpdateClient): { busy: boolean; percent: number | nu
 
 function ProgressBar({ percent }: { percent: number }) {
   return (
-    <span role="progressbar" aria-label="Download progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="mt-1.5 block h-1 overflow-hidden rounded-full bg-clip/20">
-      <span className="block h-full rounded-full bg-clip transition-[width]" style={{ width: `${percent}%` }} />
+    <span role="progressbar" aria-label="Download progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="mt-1.5 block h-1 overflow-hidden rounded-full bg-accent/20">
+      <span className="block h-full rounded-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
     </span>
   );
 }
@@ -133,7 +133,7 @@ export function UpdatePanel({ client, autoCheck, onAutoCheck }: { client: Update
       </div>
       <SwitchRow
         label="Check for updates automatically"
-        hint="Every time Clipply starts, and at most once a day while it stays open. Sends one anonymous request to GitHub (it sees your IP address); nothing about you or your clips."
+        hint="Contacts GitHub, which sees your IP address."
         checked={autoCheck}
         onChange={onAutoCheck}
       />
@@ -151,11 +151,11 @@ export function UpdateNotice({ client }: { client: UpdateClient }) {
     <button
       type="button"
       {...busyClick(install.busy, install.run)}
-      className="flex w-full items-center gap-3 rounded-xl border border-clip/40 bg-clip/10 px-4 py-3 text-left text-sm text-ink"
+      className="flex w-full items-center gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 text-left text-sm text-ink"
     >
-      <Download aria-hidden className={`size-5 shrink-0 text-clip ${install.busy ? 'animate-pulse' : ''}`} />
+      <Download aria-hidden className={`size-5 shrink-0 text-accent ${install.busy ? 'animate-pulse' : ''}`} />
       <span className="flex-1">
-        <span className="font-semibold">Clipply {state.latest} is available</span>
+        <span className="font-medium">Clipply {state.latest} is available</span>
         <span role="status" className={`block text-xs ${install.error ? 'text-danger' : 'text-muted'}`}>{hint}</span>
         {install.busy && install.percent !== null && <ProgressBar percent={install.percent} />}
       </span>

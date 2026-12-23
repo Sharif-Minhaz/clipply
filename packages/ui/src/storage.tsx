@@ -45,7 +45,7 @@ export function StoragePanel() {
             <li key={k} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3.5">
               <span className="flex-1 text-ink">{LABEL[k]}</span>
               <span className="text-xs text-muted tabular-nums">{stats.byKind[k]!.count} clips, {formatBytes(stats.byKind[k]!.bytes)}</span>
-              <button type="button" aria-label={`Clear ${LABEL[k]}`} onClick={() => clear([k], `all ${LABEL[k].toLowerCase()}`)} className="rounded-lg px-2.5 py-1 text-sm font-semibold text-danger hover:bg-danger/10">
+              <button type="button" aria-label={`Clear ${LABEL[k]}`} onClick={() => clear([k], `all ${LABEL[k].toLowerCase()}`)} className="rounded-lg px-2.5 py-1 text-sm font-medium text-danger hover:bg-danger/10">
                 Clear
               </button>
             </li>
