@@ -86,7 +86,7 @@ Screenshots of the developer's own MongoDB Atlas database and Cloudinary account
   ![MongoDB Atlas devices collection: device name, platform, app version, status and public keys](screenshots/mongodb-devices.png)
 - **`encrypted_objects`:** which Cloudinary blob belongs to which item, padded size and lifecycle state; no content or file names.
   ![MongoDB Atlas encrypted_objects collection: itemId, size and upload status per Cloudinary blob](screenshots/mongodb-encrypted-objects.png)
-- **`sessions`:** refresh tokens stored only as SHA-256 hashes; `previousHash` detects replay of a rotated token.
+- **`sessions`:** refresh tokens stored only as SHA-256 hashes; `previousHash` detects replay of a rotated token. The old token still renews for 5 minutes, so a device that lost the answer on a bad connection is not signed out; the token replaced that way is kept in `replacedHashes`, and presenting it revokes the session.
   ![MongoDB Atlas sessions collection: SHA-256 token hashes, previous hash, revoked flag, expiry](screenshots/mongodb-sessions.png)
 - **`sync_events`:** push results keyed by `opId` so retries are idempotent; deleted after 7 days. (`rate_limits` is the only other collection.)
   ![MongoDB Atlas sync_events collection: op ids with their push result, expiring after 7 days](screenshots/mongodb-sync-events.png)

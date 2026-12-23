@@ -32,6 +32,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 
 @CapacitorPlugin(
     name = "ClipplyNative",
@@ -207,13 +208,13 @@ class ClipplyNativePlugin : Plugin() {
     // ── blob transport (Cloudinary; native to avoid WebView CORS limits) ─────────────────────
 
     @PluginMethod
-    fun uploadBlob(call: PluginCall) = guard(call) {
+    fun uploadBlob(call: PluginCall) = guardNetwork(call) {
         val data = Base64.decode(call.getString("data")!!, Base64.NO_WRAP)
         call.resolve(JSObject().put("json", Http.upload(call.getString("url")!!, call.getObject("fields")!!, data)))
     }
 
     @PluginMethod
-    fun downloadBlob(call: PluginCall) = guard(call) {
+    fun downloadBlob(call: PluginCall) = guardNetwork(call) {
         val c = URL(call.getString("url")!!).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 120_000
@@ -314,12 +315,12 @@ class ClipplyNativePlugin : Plugin() {
      * (one tap to confirm). Android itself refuses it unless it is signed with the installed app's key.
      */
     @PluginMethod
-    fun installUpdate(call: PluginCall) = guard(call) {
+    fun installUpdate(call: PluginCall) = guardNetwork(call) {
         val version = call.getString("version")!!
         require(Regex("[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}").matches(version)) { "not a release version: $version" }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-            return@guard call.reject("Allow Clipply to install apps, then tap Update again.")
+            return@guardNetwork call.reject("Allow Clipply to install apps, then tap Update again.")
         }
         val apk = File(context.cacheDir, "update.apk")
         val c = URL("https://github.com/Sharif-Minhaz/clipply/releases/download/v$version/Clipply-$version.apk").openConnection() as HttpURLConnection
@@ -366,19 +367,38 @@ class ClipplyNativePlugin : Plugin() {
     /** Plugin calls run off the UI thread; failures reach JS as rejected promises, never crashes. */
     /** The app's session renewal, through the same lock as the upload worker's (see Sessions). */
     @PluginMethod
-    fun renewSession(call: PluginCall) {
+    fun renewSession(call: PluginCall) = guardNetwork(call) {
         try {
             val api = SecureStore.get(context, "config")?.let(::JSONObject)?.getString("apiUrl")?.trimEnd('/')
-                ?: return call.reject("sync is not configured")
+                ?: return@guardNetwork call.reject("sync is not configured")
             val session = Sessions.renew(context, api, call.getString("refreshToken")!!)
             call.resolve(JSObject().put("session", JSObject.fromJSONObject(session)))
         } catch (e: Http.Status) {
             // The app tells 401 (sign in again) and 403 (device removed) apart by this code.
             call.reject("HTTP ${e.code}", "HTTP_${e.code}")
-        } catch (e: Exception) {
-            call.reject(e.message ?: e.javaClass.simpleName, e)
         }
     }
+
+    // ── problem log ─────────────────────────────────────────────────────────────────────────
+
+    @PluginMethod
+    fun logAppend(call: PluginCall) = guard(call) {
+        LogFile.append(LogFile.dir(context), call.getString("line")!!)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun logRead(call: PluginCall) = guard(call) {
+        call.resolve(JSObject().put("data", Base64.encodeToString(LogFile.read(LogFile.dir(context)), Base64.NO_WRAP)))
+    }
+
+    private val network = Executors.newCachedThreadPool()
+
+    /**
+     * Capacitor runs the calls of every plugin, the database's too, on one thread. A call that waits for the
+     * network there freezes the whole app until it answers, so those run on their own threads.
+     */
+    private fun guardNetwork(call: PluginCall, block: () -> Unit) = network.execute { guard(call, block) }
 
     private inline fun guard(call: PluginCall, block: () -> Unit) {
         try {

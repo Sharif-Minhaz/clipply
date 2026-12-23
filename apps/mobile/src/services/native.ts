@@ -62,6 +62,9 @@ export interface ClipplyNativePlugin {
   uploadBlob(o: { url: string; fields: Record<string, string>; data: string }): Promise<{ json: string }>;
   downloadBlob(o: { url: string }): Promise<{ data: string }>;
   deviceName(): Promise<{ name: string }>;
+  /** The phone's log file (LogFile.kt): one JSON record per line. */
+  logAppend(o: { line: string }): Promise<void>;
+  logRead(): Promise<{ data: string }>;
   /** Downloads that release's APK and opens the system installer; rejects (after opening the setting) until installs from Clipply are allowed. */
   installUpdate(o: { version: string }): Promise<void>;
   addListener(event: 'windowFocus' | 'inbox', cb: () => void): Promise<PluginListenerHandle>;

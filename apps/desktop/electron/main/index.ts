@@ -57,6 +57,11 @@ if (process.argv.includes('--clipboard-helper')) {
   // A second launch (`clipply --toggle` from a GNOME shortcut) is forwarded to the first instance.
   app.quit();
 } else {
+  // Only recorded: the monitor event leaves Electron's own handling of the error as it is.
+  process.on('uncaughtExceptionMonitor', (error) => log.error('uncaught error', { error }));
+  process.on('unhandledRejection', (error) => log.error('unhandled rejection', { error }));
+  app.on('render-process-gone', (_e, _w, { reason, exitCode }) => log.error('window process gone', { reason, exitCode }));
+  app.on('child-process-gone', (_e, { type, reason, exitCode }) => log.warn('helper process gone', { type, reason, exitCode }));
   // A failed start must not leave a window up with nothing behind it: report it and exit.
   main().catch((error: unknown) => {
     log.error('startup failed', { error });

@@ -15,7 +15,7 @@ Status: **Phase 3 implemented** (`apps/server`). Express 5 + MongoDB driver 7 + 
 | `GET /health` | — | DB ping |
 | `POST /auth/password` | rate-limited per IP | Account name + `SIGNUP_PASSWORD` (create the account, or join it as a waiting device) + device registration → access JWT (15 min) + refresh token (90 days) |
 | `POST /auth/join` | rate-limited per IP | A connected device's one-time join code + device registration → the same; the device waits for approval |
-| `POST /auth/refresh` | refresh token | Rotates the refresh token; replaying an old one revokes the session |
+| `POST /auth/refresh` | refresh token | Rotates the refresh token; the old one still works for 5 minutes (the answer may have been lost), after that replaying it revokes the session |
 | `POST /auth/logout` | refresh token | Revokes the session |
 | `GET /devices` | any device of the account | List devices |
 | `PATCH /devices/:id` | any device | Rename |
@@ -38,7 +38,7 @@ Device authorization: the account's **first** device is authorized at sign-in; e
 | `users` | `nameKey` unique | account `name`, `seq` counter, `keyEpoch`, `purgeFloor` |
 | `join_codes` | TTL on `expiresAt` | one-time join codes, stored as SHA-256 hashes |
 | `devices` | `_id` = client device id; `userId` | public keys, status, timestamps |
-| `sessions` | `tokenHash` unique, `previousHash`, TTL `expiresAt` | SHA-256 of refresh tokens only |
+| `sessions` | `tokenHash` unique, `previousHash`, `replacedHashes`, TTL `expiresAt` | SHA-256 of refresh tokens only |
 | `clipboard_items` | `_id` = `userId:itemId`; `{userId, seq}`; `{deleted, updatedAt}` | latest state + tombstones |
 | `sync_events` | `_id` = `userId:opId`; TTL 7 days | push idempotency |
 | `encrypted_objects` | `_id` = Cloudinary public_id; `{userId,itemId}`; `{status,updatedAt}` | `pending` → `uploaded` → `attached` (an item references it) → `delete_pending` |

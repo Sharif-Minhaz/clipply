@@ -5,6 +5,10 @@ import type { Store } from '../../db';
 
 export const ACCESS_TTL_MS = 15 * 60_000;
 export const REFRESH_TTL_MS = 90 * 86_400_000;
+/** How long after a rotation the old refresh token still works, for a device that never got the answer. */
+const LOST_ANSWER_MS = 5 * 60_000;
+/** Replaced tokens remembered per session, newest last. */
+const MAX_REPLACED = 20;
 
 export interface AccessClaims {
   userId: string;
@@ -58,7 +62,9 @@ export type RotateResult = { ok: true; sessionId: string; userId: string; device
 
 /**
  * Rotates a refresh token. Presenting an already-rotated token means two parties hold it, so the
- * whole session is revoked (OAuth 2.0 Security BCP refresh-token reuse detection).
+ * whole session is revoked (OAuth 2.0 Security BCP refresh-token reuse detection). The exception: on a
+ * bad connection the answer gets lost and the device retries with the old token, so for LOST_ANSWER_MS
+ * that replaces the token nobody received. If someone did receive it, presenting it revokes the session.
  */
 export async function rotateSession(store: Store, refreshToken: string, now: number): Promise<RotateResult> {
   const h = hash(refreshToken);
@@ -69,7 +75,14 @@ export async function rotateSession(store: Store, refreshToken: string, now: num
     { returnDocument: 'after' },
   );
   if (updated) return { ok: true, sessionId: updated._id, userId: updated.userId, deviceId: updated.deviceId, refreshToken: next };
-  await store.c.sessions.updateOne({ previousHash: h }, { $set: { revoked: true } });
+  // `expiresAt` is set by the rotation only, so it also says when that was; a retry leaves it, and so the window, alone.
+  const retried = await store.c.sessions.findOneAndUpdate(
+    { previousHash: h, revoked: false, expiresAt: { $gt: new Date(now + REFRESH_TTL_MS - LOST_ANSWER_MS) } },
+    [{ $set: { replacedHashes: { $slice: [{ $concatArrays: [{ $ifNull: ['$replacedHashes', []] }, ['$tokenHash']] }, -MAX_REPLACED] }, tokenHash: hash(next) } }],
+    { returnDocument: 'after' },
+  );
+  if (retried) return { ok: true, sessionId: retried._id, userId: retried.userId, deviceId: retried.deviceId, refreshToken: next };
+  await store.c.sessions.updateMany({ $or: [{ previousHash: h }, { replacedHashes: h }] }, { $set: { revoked: true } });
   return { ok: false };
 }
 

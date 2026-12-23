@@ -49,8 +49,10 @@ export interface SessionDoc {
   userId: string;
   deviceId: string;
   tokenHash: string;
-  /** The hash this one replaced; presenting it again means the token was stolen. */
+  /** The hash this one replaced; presenting it again, except right after (a lost answer), means the token was stolen. */
   previousHash: string | null;
+  /** Hashes given out but replaced by such a retry; presenting one means two parties held the old token. */
+  replacedHashes?: string[];
   revoked: boolean;
   expiresAt: Date;
   createdAt: Date;
@@ -165,6 +167,7 @@ export async function ensureIndexes(c: Collections): Promise<void> {
     c.devices.updateMany({ status: 'revoked', revokedAt: { $exists: false } }, [{ $set: { revokedAt: '$lastSeenAt' } }]),
     c.sessions.createIndex({ tokenHash: 1 }, { unique: true }),
     c.sessions.createIndex({ previousHash: 1 }, { sparse: true }),
+    c.sessions.createIndex({ replacedHashes: 1 }, { sparse: true }),
     c.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.items.createIndex({ userId: 1, seq: 1 }),
     c.items.createIndex({ deleted: 1, updatedAt: 1 }),

@@ -67,7 +67,9 @@ export function createApiClient(options: ApiClientOptions) {
     } catch (error) {
       const name = (error as { name?: string }).name;
       if (name === 'TimeoutError' || name === 'AbortError') throw new ApiError('timeout', `${method} ${path} timed out`);
-      throw new ApiError('network', `${method} ${path} failed: network error`);
+      // Node says why (ENOTFOUND, ECONNRESET, …); a WebView does not.
+      const code = (error as { cause?: { code?: unknown } }).cause?.code;
+      throw new ApiError('network', `${method} ${path} failed: network error${typeof code === 'string' ? ` (${code})` : ''}`);
     }
   }
 

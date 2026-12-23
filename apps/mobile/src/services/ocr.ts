@@ -2,11 +2,11 @@ import type { Worker } from 'tesseract.js';
 import coreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url';
 import workerUrl from 'tesseract.js/dist/worker.min.js?url';
 
-import { createLogger } from '@clipply/logger';
 import type { OcrLanguage } from '@clipply/shared-schemas';
 import { scanLanguages, type OcrScan } from '@clipply/sync-engine';
+import { log as appLog } from './log';
 
-const log = createLogger('ocr');
+const log = appLog.child('ocr');
 
 /** Enough for a 1440×3200 screenshot; larger camera photos only make Tesseract slow. */
 const MAX_PIXELS = 4_700_000;

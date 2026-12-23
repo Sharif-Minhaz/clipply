@@ -167,12 +167,26 @@ export class AccountController {
 
   private async resume(session: StoredSession): Promise<void> {
     this.session = session;
-    this.update({ signedIn: true, accountName: session.name });
+    // A device holding the vault key is connected until the server says otherwise: a launch without network must not turn sync off.
+    const joined = !!rosterEntry(this.d.getKeyring(), this.identity.deviceId);
+    this.update({
+      signedIn: true, accountName: session.name,
+      ...(joined ? { deviceStatus: 'authorized', vault: 'ready', sync: { ...this.status.sync, state: this.paused ? 'paused' : 'idle' } } : {}),
+    });
+    await this.settle();
+  }
+
+  private async settle(): Promise<void> {
     try {
       await this.refreshState();
     } catch (error) {
       this.syncFailed(error);
     }
+  }
+
+  /** Signed in, but the server could not be asked yet where this device stands (no network at launch). */
+  private unsettled(): boolean {
+    return !!this.session && this.status.vault === 'none';
   }
 
   isSyncPaused(): boolean {
@@ -326,8 +340,20 @@ export class AccountController {
     return { configured: !!this.serverUrl, serverUrl: this.serverUrl };
   }
 
-  /** Works out where this device stands and creates the account vault if it is the first device. */
-  private async refreshState(): Promise<{ recoveryKey?: string }> {
+  private settling: Promise<{ recoveryKey?: string }> | null = null;
+
+  /**
+   * Works out where this device stands and creates the account vault if it is the first device.
+   * Single-flight: a retry overlapping a sign-in must not create the vault twice.
+   */
+  private refreshState(): Promise<{ recoveryKey?: string }> {
+    this.settling ??= this.askState().finally(() => {
+      this.settling = null;
+    });
+    return this.settling;
+  }
+
+  private async askState(): Promise<{ recoveryKey?: string }> {
     const me = (await this.api.listDevices()).devices.find((x) => x.id === this.identity.deviceId);
     const deviceStatus = me?.status ?? 'revoked';
     this.update({ deviceStatus });
@@ -660,6 +686,7 @@ export class AccountController {
   }
 
   private async runSync(): Promise<void> {
+    if (this.unsettled()) return this.settle();
     if (!this.canSync()) return;
     this.update({ sync: { ...this.status.sync, state: 'syncing' } });
     try {
@@ -702,6 +729,7 @@ export class AccountController {
   }
 
   private async runProbe(): Promise<void> {
+    if (this.unsettled()) return this.settle();
     if (!this.canSync()) return;
     try {
       const state = await this.api.vaultState();
@@ -743,7 +771,7 @@ export class AccountController {
     const offline = error instanceof ApiError && (error.kind === 'network' || error.kind === 'timeout');
     this.d.log.warn('sync failed', { error });
     void outboxRepo(this.d.db).pendingCount().then((pending) =>
-      this.update({ sync: { ...this.status.sync, pending, state: offline ? 'offline' : 'error', error: error instanceof Error ? error.message : 'sync failed' } }),
+      this.update({ sync: { ...this.status.sync, pending, state: this.paused ? 'paused' : offline ? 'offline' : 'error', error: error instanceof Error ? error.message : 'sync failed' } }),
     );
   }
 
@@ -776,6 +804,7 @@ export class AccountController {
         }
         return true;
       } catch (error) {
+        this.d.log.warn('session renewal failed', { error });
         if (error instanceof ApiError && error.status === 403) {
           // device_revoked: another device removed this one. Local history stays; sync stops.
           this.update({ deviceStatus: 'revoked', vault: 'removed', sync: { ...this.status.sync, state: 'off', error: 'This device was removed from your account.' } });

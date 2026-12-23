@@ -105,10 +105,8 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
         style={{ '--kind': `var(--color-kind-${meta.kind})` } as CSSProperties}
         className="flex h-full w-full flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-[min(85vh,52rem)] sm:max-w-4xl sm:overflow-hidden sm:rounded-2xl sm:pt-0 sm:pb-0 sm:shadow-2xl sm:ring-1 sm:ring-line"
       >
-        <header className="flex items-center gap-2 border-b border-line py-2 pr-2 pl-1">
-          <button ref={closeRef} type="button" aria-label="Close" title="Close" onClick={onClose} className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-ink">
-            <X aria-hidden className="size-5" />
-          </button>
+        <header className="flex items-center gap-2 border-b border-line py-2 pr-1 pl-2">
+          <IconButton icon={Trash} label="Delete" danger onClick={() => void remove()} />
           <span aria-hidden className="pad flex size-10 shrink-0 items-center justify-center [--pad:var(--kind)]">
             <KindIcon className="size-5" />
           </span>
@@ -116,7 +114,9 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
             <p className="truncate text-base font-semibold text-ink">{meta.title ?? (meta.kind === 'file' ? meta.file?.name : null) ?? KIND_LABEL[meta.kind]}</p>
             <p className="line-clamp-2 text-xs break-words text-muted">{details.join(' · ')}</p>
           </div>
-          <IconButton icon={Trash} label="Delete" danger onClick={() => void remove()} />
+          <button ref={closeRef} type="button" aria-label="Close" title="Close" onClick={onClose} className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-ink">
+            <X aria-hidden className="size-5" />
+          </button>
         </header>
         <div className="flex min-h-0 flex-1 flex-col">
           {error ? (

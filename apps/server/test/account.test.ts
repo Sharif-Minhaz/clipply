@@ -40,7 +40,7 @@ async function app(sub: string, name: string, extra: Partial<AccountDeps> = {}) 
   let session: StoredSession | null = null;
   let identity = { deviceId: randomUUID(), keys: generateDeviceKeys() };
   const library: ClipLibrary = new ClipLibrary({ db, keyring: () => ring, deviceId: identity.deviceId, now: () => h.clock.now, fetchBlob: (id) => account.engine.fetchBlob(id) });
-  const account: AccountController = new AccountController({
+  const deps: AccountDeps = {
     baseUrl, db, library, identity, now: () => h.clock.now,
     newIdentity: async () => (identity = { deviceId: randomUUID(), keys: generateDeviceKeys() }),
     device: { name, platform: 'ubuntu', appVersion: '0.1.0' },
@@ -55,10 +55,13 @@ async function app(sub: string, name: string, extra: Partial<AccountDeps> = {}) 
     downloadBlob: async (url) => cloud.get(new URL(url).searchParams.get('public_id')!)!,
     log: createLogger('acct', { sink: () => {} }),
     ...extra,
-  });
+  };
+  const account: AccountController = new AccountController(deps);
+  /** The next launch of the app: a new controller over what this device stored. */
+  const relaunch = (over: Partial<AccountDeps> = {}) => new AccountController({ ...deps, identity, ...over });
   // As a person would: account name and server password (creating the account first, then joining it).
   const signIn = async () => account.signIn(await credentialsFor(h, accountName));
-  return { account, library, db, signIn, ring: () => ring, session: () => session, useAccount: (s: string) => void (accountName = s) };
+  return { account, relaunch, library, db, signIn, ring: () => ring, session: () => session, useAccount: (s: string) => void (accountName = s) };
 }
 
 /** A controller that never signs in: only its server setting and local state matter. */
@@ -481,6 +484,83 @@ describe('AccountController (shared by desktop and Android)', () => {
     await pc.account.setSyncPaused(false);
     expect(pc.account.getStatus().sync).toMatchObject({ state: 'idle', pending: 0 });
     expect((await pc.account.api.pull(0)).changes).toHaveLength(1);
+  });
+
+  describe('launched without network', () => {
+    // Past the sign-in rate limit window.
+    beforeEach(() => void (h.clock.now += 61_000));
+    afterAll(() => void (h.clock.now += 61_000));
+
+    /** A network that can be switched off, as when a phone's mobile data is not up yet at launch. */
+    const flakyNetwork = () => {
+      const net = { up: false, fetch: (async (input, init) => {
+        if (!net.up) throw new TypeError('Failed to fetch');
+        return fetch(input, init);
+      }) as typeof fetch };
+      return net;
+    };
+
+    it('a connected device launched without network shows as connected and syncs once the network is back', async () => {
+      const desk = await app('offline-connected', 'Desk');
+      await desk.signIn();
+      const phone = await joinVia(desk, 'offline-connected', 'Phone');
+      await desk.library.capture({ type: 'text', text: 'from the desk' });
+      await desk.account.sync();
+
+      const net = flakyNetwork();
+      const launched = phone.relaunch({ fetch: net.fetch });
+      await launched.init();
+      await vi.waitFor(() => expect(launched.getStatus()).toMatchObject({ signedIn: true, vault: 'ready', sync: { state: 'offline' } }));
+
+      net.up = true;
+      await launched.sync();
+      expect(launched.getStatus().sync.state).toBe('idle');
+      expect(phone.library.list().map((v) => v.preview)).toContain('from the desk');
+    });
+
+    it('a device still joining, launched without network, finds its place on the next try', async () => {
+      const desk = await app('offline-joining', 'Desk');
+      await desk.signIn();
+      const phone = await app('offline-joining', 'Phone');
+      await phone.signIn();
+
+      const net = flakyNetwork();
+      const launched = phone.relaunch({ fetch: net.fetch });
+      await launched.init();
+      expect(launched.getStatus()).toMatchObject({ signedIn: true, vault: 'none' });
+
+      net.up = true;
+      await launched.sync();
+      expect(launched.getStatus()).toMatchObject({ deviceStatus: 'pending', vault: 'needs_enrollment' });
+    });
+
+    it('stays paused when launched without network', async () => {
+      const pc = await app('offline-paused', 'PC');
+      await pc.signIn();
+      await pc.account.setSyncPaused(true);
+      const launched = pc.relaunch({ fetch: flakyNetwork().fetch });
+      await launched.init();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(launched.getStatus()).toMatchObject({ vault: 'ready', sync: { state: 'paused' } });
+    });
+  });
+
+  it('stays signed in when the answer to a session renewal is lost', async () => {
+    h.clock.now += 61_000; // past the sign-in rate limit window
+    let lost = 0;
+    const phone = await app('lost-renewal', 'Phone', {
+      fetch: async (input, init) => {
+        const res = await fetch(input, init);
+        if (String(input).endsWith('/v1/auth/refresh') && lost++ === 0) throw new TypeError('Failed to fetch');
+        return res;
+      },
+    });
+    await phone.signIn();
+    h.clock.now = phone.session()!.accessExpiresAt + 1;
+    await phone.library.capture({ type: 'text', text: 'on a bad connection' });
+    await phone.account.sync();
+    expect(lost).toBe(2);
+    expect(phone.account.getStatus()).toMatchObject({ signedIn: true, sync: { state: 'idle', pending: 0 } });
   });
 
   it('stays inert until a server address is set', async () => {

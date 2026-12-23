@@ -296,6 +296,8 @@ describe('shared UI', () => {
     expect(copy).toHaveBeenCalledWith('b');
     const closes = within(dialog).getAllByRole('button', { name: 'Close' });
     expect(closes).toHaveLength(2);
+    // Delete sits on the left, away from the top-right corner people reach for to close.
+    expect(within(dialog.querySelector('header')!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Delete', 'Close']);
     await user.click(closes[1]!);
     await user.click(closes[0]!);
     expect(onClose).toHaveBeenCalledTimes(2);

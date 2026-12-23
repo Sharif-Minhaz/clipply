@@ -6,6 +6,7 @@ import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
 import logo from './logo.png';
+import { log } from './services/log';
 import { boot, type Runtime } from './services/runtime';
 import { SettingsScreen } from './screens/SettingsScreen';
 
@@ -22,7 +23,10 @@ export function App() {
   const [rt, setRt] = useState<Runtime | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    boot().then(setRt, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+    boot().then(setRt, (e: unknown) => {
+      log.error('startup failed', { error: e });
+      setError(e instanceof Error ? e.message : String(e));
+    });
   }, []);
   // The launch splash covers startup until there is something to show.
   useEffect(() => {

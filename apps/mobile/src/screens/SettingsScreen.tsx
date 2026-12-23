@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppVersion, BackupPanel, CensorScreenshotsRow, friendlyError, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, buttonClass, CensorScreenshotsRow, friendlyError, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
 import type { MobileSettings, Runtime } from '../services/runtime';
 
@@ -51,6 +51,9 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
       </SettingsSection>
       <SettingsSection title="Updates" description="New versions are published on GitHub Releases only. Clipply tells you when one is out; you download and install it yourself.">
         <UpdatePanel client={rt.updates} autoCheck={s.checkUpdates} onAutoCheck={(v) => update({ checkUpdates: v })} />
+      </SettingsSection>
+      <SettingsSection title="Problem log" description="Errors and sync activity are kept on this phone only, without the content of your clips. Save a copy to look into a problem.">
+        <button type="button" onClick={() => void rt.saveLog().then((saved) => saved && setNote('Log saved.'), (e: unknown) => setNote(friendlyError(e)))} className={buttonClass.plain}>Save log file</button>
       </SettingsSection>
       <SettingsSection title="Battery">
         <p className="text-sm leading-relaxed text-muted">

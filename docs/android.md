@@ -57,6 +57,10 @@ The vault keyring and device private keys are wrapped with a non-exportable AES-
 
 Token sharing: the worker may rotate the refresh token; `AccountController` re-reads the stored session before refreshing so the two never replay each other's token.
 
+Network calls in the plugin run through `guardNetwork`: Capacitor runs every plugin's calls, SQLite's too, on one thread, so a slow request there would freeze the app.
+
+Logs: redacted JSON lines in `<noBackupFilesDir>/logs/main.log` (`LogFile.kt`, rotated at 1 MB), written by the app and the upload worker; Settings, Problem log saves a copy.
+
 ## Measured on the emulator (API 35, 2026-11-22)
 
 - Share text and text-selection while the app was **force-stopped** → 2 inbox files, `grep` for the plaintext marker in them: 0 hits. On open: imported, inbox emptied, SQLite has 0 plaintext hits.

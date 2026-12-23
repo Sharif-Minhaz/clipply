@@ -4,7 +4,6 @@ import android.content.ContentUris
 import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
-import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -21,8 +20,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-
-private const val TAG = "Clipply"
 
 /** Minimal JSON-over-HTTPS client for the worker (the WebView uses @clipply/api-client). */
 /**
@@ -138,10 +135,11 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             if ((uploaded >= MAX_BLOBS || textsLeft) && !MainActivity.visible) enqueue(ctx)
             Result.success()
         } catch (e: Http.Status) {
-            Log.w(TAG, "upload failed: HTTP ${e.code}")
+            LogFile.warn(ctx, "upload failed: HTTP ${e.code}")
             // 401/403: the session or device is gone; the app will explain. Others: retry with backoff.
             if (e.code == 401 || e.code == 403 || e.code == 400) Result.success() else Result.retry()
         } catch (e: IOException) {
+            LogFile.warn(ctx, "upload will be retried: ${e.javaClass.simpleName}: ${e.message}")
             Result.retry()
         } finally {
             // The app may have skipped entries this run was holding.
@@ -216,11 +214,11 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             Inbox.delete(ctx, file)
             return true
         } catch (e: OutOfMemoryError) {
-            Log.w(TAG, "image left for the app: not enough memory")
+            LogFile.warn(ctx, "image left for the app: not enough memory")
         } catch (e: Http.Status) {
             // This entry is not acceptable as it is; the next one may be.
             if (e.code != 400 && e.code != 409) throw e
-            Log.w(TAG, "entry left for the app: HTTP ${e.code}")
+            LogFile.warn(ctx, "entry left for the app: HTTP ${e.code}")
         } finally {
             Inbox.release(file)
         }
@@ -292,7 +290,7 @@ class ScreenshotWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker
                 if (count > 0) UploadWorker.enqueue(ctx)
             }
         } catch (e: SecurityException) {
-            Log.w(TAG, "photo permission revoked; screenshot import stopped")
+            LogFile.warn(ctx, "photo permission revoked; screenshot import stopped")
             prefs.edit().putBoolean("enabled", false).apply()
             return Result.success()
         }

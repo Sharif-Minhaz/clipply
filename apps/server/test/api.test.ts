@@ -107,15 +107,47 @@ describe('auth', () => {
     h.clock.now += 60_000;
   });
 
+  const refresh = (refreshToken: string) => request(h.app).post('/v1/auth/refresh').send({ refreshToken });
+
   it('rotates refresh tokens and revokes the session when an old one is replayed', async () => {
     const d = await signIn(h, 'dave');
-    const r1 = await request(h.app).post('/v1/auth/refresh').send({ refreshToken: d.refresh });
+    const r1 = await refresh(d.refresh);
     expect(r1.status).toBe(200);
     expect(r1.body.refreshToken).not.toBe(d.refresh);
-    const replay = await request(h.app).post('/v1/auth/refresh').send({ refreshToken: d.refresh });
-    expect(replay.status).toBe(401);
-    const afterTheft = await request(h.app).post('/v1/auth/refresh').send({ refreshToken: r1.body.refreshToken });
-    expect(afterTheft.status).toBe(401);
+    h.clock.now += 5 * 60_000 + 1;
+    expect((await refresh(d.refresh)).status).toBe(401);
+    expect((await refresh(r1.body.refreshToken)).status).toBe(401);
+  });
+
+  it('lets a device whose renewal answer got lost renew again with the old token, for five minutes', async () => {
+    const d = await signIn(h, 'lost-answer');
+    expect((await refresh(d.refresh)).status).toBe(200); // the answer never reaches the device
+    h.clock.now += 3 * 60_000;
+    expect((await refresh(d.refresh)).status).toBe(200); // nor does this one
+    h.clock.now += 60_000;
+    const received = await refresh(d.refresh);
+    expect(received.status).toBe(200);
+    const next = await refresh(received.body.refreshToken);
+    expect(next.status).toBe(200);
+
+    // A retry does not extend the five minutes.
+    const e = await signIn(h, 'lost-answer-late');
+    await refresh(e.refresh);
+    h.clock.now += 4 * 60_000;
+    expect((await refresh(e.refresh)).status).toBe(200);
+    h.clock.now += 2 * 60_000;
+    expect((await refresh(e.refresh)).status).toBe(401);
+  });
+
+  it('still revokes a session whose old token was stolen and used within the five minutes', async () => {
+    const d = await signIn(h, 'stolen');
+    const owner = await refresh(d.refresh);
+    const thief = await refresh(d.refresh);
+    const thiefNext = await refresh(thief.body.refreshToken);
+    expect(thiefNext.status).toBe(200);
+    // The owner's token was replaced behind its back: showing it proves two parties held the old one.
+    expect((await refresh(owner.body.refreshToken)).status).toBe(401);
+    expect((await refresh(thiefNext.body.refreshToken)).status).toBe(401);
   });
 
   it('rejects missing, forged and expired access tokens', async () => {

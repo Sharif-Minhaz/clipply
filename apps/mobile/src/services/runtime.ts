@@ -7,17 +7,15 @@ import {
 } from '@clipply/crypto';
 import { ApiError } from '@clipply/api-client';
 import { kvRepo, migrate, type SqlDb } from '@clipply/database';
-import { createLogger } from '@clipply/logger';
 import { DEFAULT_OCR_LANGUAGES, OcrLanguages } from '@clipply/shared-schemas';
 import { AccountController, ClipLibrary, exportBackup, htmlToText, importBackup, LinkPreviewer, MAX_CAPTURE_BYTES, RELEASES_LATEST, saveFileName, UpdateChecker, uuidv7, type PreviewGet, type StoredSession } from '@clipply/sync-engine';
 import { IMAGE_FORMATS, type AccountClient, type BackupActions, type ClipplyClient, type UpdateClient } from '@clipply/ui';
 
 import { b64ToBytes, bytesToB64, chunkStore, ClipplyNative, type InboxEntry } from './native';
 import { decodeImage } from './images';
+import { log } from './log';
 import { recognizeWith, tesseract } from './ocr';
 import { openCapacitorDb } from './sqlite';
-
-const log = createLogger('mobile');
 
 /** Same shape as the desktop vault file, so the Kotlin upload worker reads it too. */
 const VaultJson = z.object({
@@ -102,6 +100,8 @@ export interface Runtime extends BackupActions {
   settings(): MobileSettings;
   updateSettings(patch: Partial<MobileSettings>): Promise<MobileSettings>;
   captureNow(): Promise<string>;
+  /** Saves a copy of the problem log where the person picks; false when cancelled. */
+  saveLog(): Promise<boolean>;
 }
 
 export async function boot(): Promise<Runtime> {
@@ -170,6 +170,7 @@ export async function boot(): Promise<Runtime> {
     log: log.child('account'),
   });
   const account = controller;
+  log.info('app started', { version: appVersion, online: navigator.onLine });
   // The background upload worker reads the server address from the same Keystore-backed store.
   const shareServerUrl = async (): Promise<void> => {
     const apiUrl = account.getServerUrl();
@@ -453,6 +454,10 @@ export async function boot(): Promise<Runtime> {
       return settings;
     },
     captureNow: readClipboard,
+    async saveLog() {
+      const { data } = await ClipplyNative.logRead();
+      return (await ClipplyNative.saveDocument({ name: `clipply-log-${new Date().toISOString().slice(0, 10)}.txt`, data })).saved;
+    },
     async exportBackup(passphrase) {
       const { data, count, skipped } = await exportBackup(library, passphrase);
       const { saved } = await ClipplyNative.saveDocument({ name: `clipply-${new Date().toISOString().slice(0, 10)}.clipply`, data: bytesToB64(data) });
