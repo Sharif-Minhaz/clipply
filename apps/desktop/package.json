@@ -1,7 +1,7 @@
 {
   "name": "@clipply/desktop",
   "productName": "Clipply",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "private": true,
   "license": "MIT",
   "type": "module",
