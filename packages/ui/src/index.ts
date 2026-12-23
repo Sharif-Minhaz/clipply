@@ -19,3 +19,6 @@ export * from './settings';
 export { TEXT_KINDS } from '@clipply/sync-engine/flags';
 export * from './add';
 export * from './updates';
+export { UndoDelete } from './undo';
+export { LockScreen } from './lock';
+export { blanksIn } from './blanks';

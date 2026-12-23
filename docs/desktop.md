@@ -49,6 +49,13 @@ Select text clips, then **Paste in order**: the first goes on the clipboard, and
 - Clipply is in the background at that moment, where a Wayland client may not set the clipboard. The X11 helper process writes it instead (`HelperClipboardProvider.writeText`). Checked on 2026-12-23 in a headless GNOME Shell 46: with no window and no focus, GNOME's clipboard held each text.
 - On GNOME the shortcut is a second custom keybinding (`clipply-next`, runs `--next-clip`), added together with Super+V; packaged builds add it on start where Super+V is already set up.
 
+## App lock
+
+Settings, App lock: a passcode asked for on start and after 5 minutes without the window in focus, and at once on suspend (also on screen lock on macOS and Windows). `main/lock.ts` keeps a salted scrypt hash in `kv`; five wrong tries make each further one wait 30 seconds.
+
+- While locked, `ipc.ts` refuses every channel but the few in `WHILE_LOCKED`, and the renderer mounts only the lock screen. Capture, sync, the tray and the paste queue go on.
+- A forgotten passcode cannot be recovered: the lock screen offers to erase Clipply on this computer (history, keys, sign-in) and start as new.
+
 ## Background, tray, autostart, shortcuts
 
 - Window close hides; app keeps running in tray (Ubuntu ships the AppIndicator extension; vanilla GNOME has no tray — the app then stays reachable through the shortcut / launcher). Single-instance lock; `clipply --toggle` from a second instance shows/hides the window.

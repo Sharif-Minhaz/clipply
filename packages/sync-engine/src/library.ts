@@ -461,7 +461,7 @@ export class ClipLibrary {
     const now = this.now();
     const out: ClipView[] = [];
     for (const e of this.index.values()) {
-      if (!matchesFilter(e.meta, filter, now, this.deps.deviceId)) continue;
+      if (!matchesFilter(e.meta, filter, now)) continue;
       if (q && !e.searchText.includes(q)) continue;
       out.push({ id: e.id, meta: e.meta, preview: e.preview, hasThumb: e.hasThumb });
     }

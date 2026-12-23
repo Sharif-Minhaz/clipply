@@ -2,4 +2,8 @@
 <resources>
     <!-- The light theme surface colour (color-surface in packages/ui/src/styles.css) -->
     <color name="splash_background">#F3F7F7</color>
+    <!-- The home screen widget: raised, ink and muted of the light theme in styles.css -->
+    <color name="widget_surface">#FFFFFF</color>
+    <color name="widget_ink">#17191A</color>
+    <color name="widget_muted">#5C6365</color>
 </resources>

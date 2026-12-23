@@ -7,6 +7,7 @@ import { htmlToText } from '@clipply/sync-engine/html';
 
 import { useClipply } from './client';
 import { useClipMenu } from './clipMenu';
+import { useCopyClip } from './copyClip';
 import { friendlyError } from './errors';
 import { isPendingId } from './optimistic';
 import { busyClick, useBusy, useClipList, useLinkPreview, useLongPress, useThumbUrl } from './hooks';
@@ -164,6 +165,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSel
   const { blurred, eye } = useCensor(!!censor && meta.kind === 'image' && !!thumb);
   const link = useLinkPreview(item.id, meta.kind === 'url');
   const { busy, act } = useBusy();
+  const copier = useCopyClip(item);
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState(false);
   const isFile = meta.kind === 'file';
@@ -173,21 +175,28 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSel
   // A link: Ctrl+click opens it; holding (phones) or right-clicking opens the menu, which starts with open and copy.
   const isLink = meta.kind === 'url' && !onSelect && !pending;
   // Files cannot go on the clipboard, so their primary action is Save.
-  const primary = async (): Promise<void> => {
-    if (isFile) return void (await client.saveFile(item.id));
+  // Resolves with whether the clip is on the clipboard now.
+  const primary = async (): Promise<boolean> => {
+    if (isFile) {
+      await client.saveFile(item.id);
+      return false;
+    }
     // An older synced image may still have to be downloaded first.
     setCopying(true);
+    let done;
     try {
-      await client.copy(item.id);
+      done = await copier.copy();
     } finally {
       setCopying(false);
     }
+    if (!done) return false;
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
+    return true;
   };
   const menu = useClipMenu(item, isLink ? [
     { label: 'Open in browser', icon: ExternalLink, run: () => void act(() => client.openUrl(item.id))() },
-    { label: 'Copy link', icon: Copy, run: () => void act(primary)() },
+    { label: 'Copy link', icon: Copy, run: () => void act(async () => void (await primary()))() },
     ...(onOpen ? [{ label: 'Details', icon: Maximize2, run: () => onOpen(item) }] : []),
   ] : []);
   const hold = useLongPress(menu.open);
@@ -196,8 +205,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSel
     if (isLink && (e.ctrlKey || e.metaKey)) return void act(() => client.openUrl(item.id))();
     const byKeyboard = e.detail === 0;
     void act(async () => {
-      await primary();
-      if (byKeyboard && !isFile) onPick?.();
+      if ((await primary()) && byKeyboard) onPick?.();
     })();
   };
 
@@ -274,7 +282,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSel
           {meta.kind === 'image' && <IconButton icon={Download} label="Save" busy={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />}
           {meta.kind === 'image' && onOpen && <IconButton icon={ScanText} label="Copy text from image" busy={busy} onClick={() => onOpen(item, 'scan')} />}
           {!meta.snippet && <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} busy={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />}
-          <IconButton icon={Trash} label="Delete" danger busy={busy} onClick={act(() => client.remove([item.id]))} />
+          <IconButton icon={Trash} label="Delete" danger busy={busy} onClick={() => client.removeWithUndo([item.id])} />
           {/* Delete stays well away from Copy: a rule, More and Expand between them, or the whole row on phones. */}
           <span aria-hidden className="mx-1 h-4 w-px bg-line narrow:invisible narrow:ml-auto" />
           <IconButton icon={Ellipsis} label="More" onClick={menu.open} />
@@ -286,6 +294,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSel
         </footer>
       )}
       {menu.element}
+      {copier.element}
     </article>
   );
 }
@@ -425,6 +434,13 @@ const WHEN = [
 ] as const;
 type When = (typeof WHEN)[number]['value'];
 
+/** `choice`: `any`, `this` (no other device's clips, so those without a device label), or `on:` and a name. */
+function deviceFilter(choice: string, names: Record<string, string>): Pick<ListFilter, 'devices' | 'notDevices'> {
+  if (choice === 'any') return {};
+  if (choice === 'this') return { notDevices: Object.keys(names) };
+  return { devices: Object.keys(names).filter((id) => `on:${names[id]}` === choice) };
+}
+
 /** Whole days in this device's time zone, today included. */
 function dateRange(when: When, now: number): Pick<ListFilter, 'from' | 'to'> {
   const midnight = (daysAgo: number): number => {
@@ -479,8 +495,9 @@ export function ClipList(props: {
   const [when, setWhen] = useState<When>('any');
   const [device, setDevice] = useState('any');
   const narrowed = when !== 'any' || device !== 'any';
-  const filter: ListFilter = { ...base, ...dateRange(when, now), ...(device !== 'any' ? { deviceId: device } : {}) };
-  const devices = Object.entries(deviceNames);
+  const filter: ListFilter = { ...base, ...dateRange(when, now), ...deviceFilter(device, deviceNames) };
+  // One choice per name: a phone that was reinstalled has several ids.
+  const devices = [...new Set(Object.values(deviceNames))].sort((a, b) => a.localeCompare(b));
   /** How to go on after Paste in order, or why it did not start. */
   const [queue, setQueue] = useState<{ text: string; error: boolean } | null>(null);
   // A new search or filter starts again at the first page.
@@ -573,7 +590,10 @@ export function ClipList(props: {
               label="Delete selected"
               danger
               disabled={!visible.length}
-              onClick={() => window.confirm(`Delete ${visible.length} item${visible.length === 1 ? '' : 's'}?`) && bulk((ids) => client.remove(ids))()}
+              onClick={() => {
+                client.removeWithUndo(visible);
+                setSelected(null);
+              }}
             />
             <IconButton icon={X} label="Cancel selection" onClick={() => setSelected(null)} />
           </>
@@ -583,7 +603,7 @@ export function ClipList(props: {
             {(devices.length > 0 || device !== 'any') && (
               <ActionSelect
                 icon={MonitorSmartphone} label="Copied on" value={device} active={device !== 'any'} onPick={setDevice} compact
-                groups={[{ options: [{ value: 'any', label: 'All devices' }, { value: 'this', label: 'This device' }, ...devices.map(([value, label]) => ({ value, label }))] }]}
+                groups={[{ options: [{ value: 'any', label: 'All devices' }, { value: 'this', label: 'This device' }, ...devices.map((name) => ({ value: `on:${name}`, label: name }))] }]}
               />
             )}
             <ActionSelect icon={CalendarDays} label="Copied when" value={when} active={when !== 'any'} onPick={(v) => setWhen(v as When)} compact groups={[{ options: WHEN }]} />
@@ -719,7 +739,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect, c
           {eye}
           <IconButton icon={Download} label="Download" busy={busy} onClick={act(async () => void (await client.saveFile(item.id)))} />
           <IconButton icon={Star} label={fav ? 'Unfavorite' : 'Favorite'} pressed={fav} busy={busy} onClick={act(() => client.setFlags(item.id, favoriteFlags(!fav)))} />
-          <span className="ml-auto"><IconButton icon={Trash} label="Delete" danger busy={busy} onClick={act(() => client.remove([item.id]))} /></span>
+          <span className="ml-auto"><IconButton icon={Trash} label="Delete" danger busy={busy} onClick={() => client.removeWithUndo([item.id])} /></span>
         </footer>
       )}
     </article>

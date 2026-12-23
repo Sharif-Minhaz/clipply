@@ -15,6 +15,12 @@ export interface InboxEntry {
   source: 'share' | 'process_text' | 'tile' | 'screenshot';
 }
 
+export interface WidgetItem {
+  label: string;
+  id?: string;
+  text?: string;
+}
+
 /**
  * Kotlin side (android/app/src/main/java/co/lazycoders/clipply). Everything here is either an
  * explicit user action or an OS-delivered event; nothing polls.
@@ -35,6 +41,13 @@ export interface ClipplyNativePlugin {
   /** Paste in order: the first text now, the rest from a notification. `started: false`: notifications are not allowed. */
   pasteQueueStart(o: { texts: string[] }): Promise<{ started: boolean }>;
   pasteQueueStop(): Promise<void>;
+  /** The app lock (AppLock.kt): asks for the phone's fingerprint, face or screen lock. */
+  lockState(): Promise<{ on: boolean }>;
+  lockAsk(): Promise<{ ok: boolean }>;
+  lockSet(o: { on: boolean }): Promise<{ on: boolean }>;
+  /** The home screen widget (ClipWidget.kt). An item without `id` is a heading. */
+  widgetWanted(): Promise<{ wanted: boolean }>;
+  widgetSet(o: { items: WidgetItem[] }): Promise<void>;
   /** Renews the session under the lock the upload worker also takes; rejects with code `HTTP_<status>`. */
   renewSession(o: { refreshToken: string }): Promise<{ session: { userId: string; name: string; refreshToken: string; accessToken: string; accessExpiresAt: number } }>;
   /** Items captured while the WebView was not running (share sheet, text selection, tile, screenshots). */
@@ -70,7 +83,7 @@ export interface ClipplyNativePlugin {
   logRead(): Promise<{ data: string }>;
   /** Downloads that release's APK and opens the system installer; rejects (after opening the setting) until installs from Clipply are allowed. */
   installUpdate(o: { version: string }): Promise<void>;
-  addListener(event: 'windowFocus' | 'inbox', cb: () => void): Promise<PluginListenerHandle>;
+  addListener(event: 'windowFocus' | 'inbox' | 'widgetPlaced', cb: () => void): Promise<PluginListenerHandle>;
   /** Download percentage (0–100) while `installUpdate` runs. */
   addListener(event: 'updateProgress', cb: (e: { percent: number }) => void): Promise<PluginListenerHandle>;
 }

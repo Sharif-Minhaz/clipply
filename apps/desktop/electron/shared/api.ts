@@ -37,6 +37,11 @@ export const CH = {
   installShortcut: 'app:install-shortcut',
   hideWindow: 'app:hide-window',
   resetVault: 'app:reset-vault',
+  unlock: 'lock:unlock',
+  lockOn: 'lock:on',
+  lockOff: 'lock:off',
+  lockNow: 'lock:now',
+  lockErase: 'lock:erase',
   accountStatus: 'account:status',
   accountChanged: 'account:changed',
   signIn: 'account:sign-in',
@@ -68,7 +73,16 @@ export const CH = {
   updateChanged: 'update:changed',
 } as const;
 
+export type LockState = 'off' | 'unlocked' | 'locked';
+/** `waitMs`: too many wrong tries, the next one counts after this long. */
+export interface UnlockResult {
+  ok: boolean;
+  waitMs: number;
+}
+export const MIN_PASSCODE = 4;
+
 export interface DesktopStatus {
+  lock: LockState;
   vault: 'ready' | 'no_keyring' | 'error';
   vaultError?: 'missing' | 'unreadable';
   keyringBackend: string;
@@ -127,6 +141,15 @@ export interface DesktopApi {
   hideWindow(): Promise<void>;
   /** Deletes local history and keys; only offered when the vault cannot be opened. */
   resetVault(): Promise<void>;
+  /** The passcode (main/lock.ts). While locked, main answers only what the lock screen needs. */
+  lock: {
+    unlock(passcode: string): Promise<UnlockResult>;
+    turnOn(passcode: string): Promise<void>;
+    turnOff(passcode: string): Promise<UnlockResult>;
+    now(): Promise<void>;
+    /** Forgotten passcode: deletes local history, keys and the sign-in, and starts as new. */
+    erase(): Promise<void>;
+  };
   /** Update notices (sync-engine/update.ts) and self-update (main/updater.ts). */
   updates: {
     state(): Promise<UpdateState>;

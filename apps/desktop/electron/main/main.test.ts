@@ -15,6 +15,7 @@ import { fileChunkStore } from './chunkStore';
 import { ElectronClipboardProvider, IMAGE_RECHECK_MS, rawFormat, type ClipboardLike, type ClipboardProvider, type FileRef } from './clipboard/provider';
 import { DesktopCore, type ClipboardWrite } from './core';
 import { registerIpc, type IpcMainLike } from './ipc';
+import { AppLock, LOCK_AFTER_MS } from './lock';
 import { cannotElevate, relaunchAfterExit } from './relaunch';
 import { watchScreenshots } from './screenshot/watcher';
 import { loadSettings, saveSettings, Settings } from './settings';
@@ -427,7 +428,7 @@ describe('DesktopCore + IPC', () => {
       decodeImage: (data) => (data[0] === 0x89 ? { pixels: data, thumb: Uint8Array.of(7) } : null),
     });
     await core.start();
-    return { core, library, prov, writes, opened, emit: (i: CaptureInput) => onChange(i) };
+    return { db, core, library, prov, writes, opened, emit: (i: CaptureInput) => onChange(i) };
   }
 
   it('keeps formatting only when the setting is on, and copies both versions back', async () => {
@@ -525,15 +526,74 @@ describe('DesktopCore + IPC', () => {
   });
 
   /** IPC handlers registered over `core`, by channel. */
-  function ipc(core: DesktopCore, library: ClipLibrary) {
+  function ipc(core: DesktopCore, library: ClipLibrary, lock = new AppLock({ kv: kvRepo(openTestDb()), onChange: () => {} }), eraseDevice = async () => {}) {
     const handlers = new Map<string, (e: { senderFrame: { url: string } | null }, ...a: unknown[]) => unknown>();
     const ipcMain: IpcMainLike = { handle: (c, l) => void handlers.set(c, l) };
     registerIpc({
       ipcMain, allowedOrigin: 'file://', core: () => core, library: () => library, log,
-      status: async () => ({}) as never, installShortcut: async () => {}, pasteInOrder: async (ids) => `queued ${ids.length}`, hideWindow: () => {}, resetVault: async () => {}, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
+      status: async () => ({}) as never, installShortcut: async () => {}, pasteInOrder: async (ids) => `queued ${ids.length}`, hideWindow: () => {}, resetVault: async () => {}, lock, eraseDevice, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
     });
     return { handlers, call: (channel: string, ...a: unknown[]) => handlers.get(channel)!({ senderFrame: { url: 'file:///app' } }, ...a) };
   }
+
+  it('answers nothing but the lock screen while locked, and opens with the passcode', async () => {
+    const { core, library, db } = await setup();
+    const { id } = (await library.capture({ type: 'text', text: 'secret' }))!;
+    const lock = new AppLock({ kv: kvRepo(db), onChange: () => {} });
+    await lock.load();
+    const erase = vi.fn(async () => {});
+    const { call, handlers } = ipc(core, library, lock, erase);
+    await expect(call('lock:on', '123')).rejects.toThrow('invalid arguments');
+    await call('lock:on', 'open sesame');
+    expect(lock.state).toBe('unlocked');
+    await expect(call('lock:erase')).rejects.toThrow('not locked');
+
+    await call('lock:now');
+    const open = [];
+    for (const channel of handlers.keys()) {
+      const refused = await Promise.resolve(call(channel)).then(() => false, (e: Error) => e.message === 'Clipply is locked.');
+      if (!refused) open.push(channel);
+    }
+    expect(open.sort()).toEqual(['app:hide-window', 'app:status', 'clips:remove', 'lock:erase', 'lock:unlock']);
+    erase.mockClear();
+
+    expect(await call('lock:unlock', 'open')).toEqual({ ok: false, waitMs: 0 });
+    await expect(call('clips:body', id)).rejects.toThrow('locked');
+    expect(await call('lock:unlock', 'open sesame')).toEqual({ ok: true, waitMs: 0 });
+    expect(new TextDecoder().decode((await call('clips:body', id)) as Uint8Array)).toBe('secret');
+
+    // The next start is locked again; the passcode itself is not stored.
+    const next = new AppLock({ kv: kvRepo(db), onChange: () => {} });
+    await next.load();
+    expect(next.state).toBe('locked');
+    expect(JSON.stringify(await kvRepo(db).get('lock'))).not.toContain('sesame');
+    expect(await next.turnOff('nope')).toMatchObject({ ok: false });
+    expect((await next.turnOff('open sesame')).ok).toBe(true);
+    expect(next.state).toBe('off');
+  });
+
+  it('locks after a while out of use, also after sleep, and slows down guessing', async () => {
+    let now = 1_000;
+    const lock = new AppLock({ kv: kvRepo(await setup().then((s) => s.db)), onChange: () => {}, now: () => now });
+    await lock.load();
+    await lock.turnOn('1234');
+    lock.away();
+    now += LOCK_AFTER_MS - 1;
+    lock.back();
+    expect(lock.state).toBe('unlocked');
+    lock.away();
+    now += 60_000;
+    lock.away(); // hidden after it lost focus: still the same absence
+    now += LOCK_AFTER_MS - 60_000;
+    lock.back();
+    expect(lock.state).toBe('locked');
+
+    const tries = await Promise.all(['1', '2', '3', '4', '5', '1234'].map((p) => lock.unlock(p)));
+    expect(tries.map((t) => t.ok)).toEqual([false, false, false, false, false, false]);
+    expect(tries[5]!.waitMs).toBe(30_000);
+    now += 30_000;
+    expect((await lock.unlock('1234')).ok).toBe(true);
+  });
 
   it('hands out clips to paste in order, once each, without capturing them again', async () => {
     const { core, library, writes } = await setup();
@@ -563,9 +623,9 @@ describe('DesktopCore + IPC', () => {
     const { id } = (await library.capture({ type: 'text', text: 'code 1' }))!;
     await call('clips:flags', id, { expiresAt: Date.now() + 60_000 });
     const list = (filter: unknown) => call('clips:list', filter) as Promise<{ total: number }>;
-    expect((await list({ snippet: false, deviceId: 'this', from: 0, to: Date.now() + 1 })).total).toBe(1);
-    expect((await list({ deviceId: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4aff' })).total).toBe(0);
-    await expect(list({ deviceId: 'other' })).rejects.toThrow(/invalid arguments/);
+    expect((await list({ snippet: false, notDevices: ['0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4aff'], from: 0, to: Date.now() + 1 })).total).toBe(1);
+    expect((await list({ devices: ['0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4aff'] })).total).toBe(0);
+    await expect(list({ devices: ['other'] })).rejects.toThrow(/invalid arguments/);
     await call('clips:flags', id, { expiresAt: null });
     expect(library.get(id)!.meta).not.toHaveProperty('expiresAt');
     expect(await call('clips:paste-in-order', [id])).toBe('queued 1');

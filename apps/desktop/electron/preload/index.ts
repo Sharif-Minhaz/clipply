@@ -44,6 +44,13 @@ const api: DesktopApi = {
   installGnomeShortcut: () => ipcRenderer.invoke(CH.installShortcut),
   hideWindow: () => ipcRenderer.invoke(CH.hideWindow),
   resetVault: () => ipcRenderer.invoke(CH.resetVault),
+  lock: {
+    unlock: (passcode) => ipcRenderer.invoke(CH.unlock, passcode),
+    turnOn: (passcode) => ipcRenderer.invoke(CH.lockOn, passcode),
+    turnOff: (passcode) => ipcRenderer.invoke(CH.lockOff, passcode),
+    now: () => ipcRenderer.invoke(CH.lockNow),
+    erase: () => ipcRenderer.invoke(CH.lockErase),
+  },
   updates: {
     state: () => ipcRenderer.invoke(CH.updateState),
     check: () => ipcRenderer.invoke(CH.updateCheck),

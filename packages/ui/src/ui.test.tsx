@@ -7,8 +7,11 @@ import { matchesFilter, withFlags } from '@clipply/sync-engine/flags';
 import type { ClipKind } from '@clipply/shared-schemas';
 
 import { Plus } from 'lucide-react';
-import { optimistic } from './optimistic';
-import { AddClip, ClipList, ClipplyProvider, formatBytes, formatRelative, ItemViewer, KindFilter, MEDIA_KINDS, ScrollToTop, SearchBar, type ClipplyClient } from './index';
+import jsQR from 'jsqr';
+import { blanksIn, fillBlanks } from './blanks';
+import { optimistic, UNDO_MS } from './optimistic';
+import { MAX_QR_BYTES, qrPath } from './qrCode';
+import { AddClip, ClipList, ClipplyProvider, formatBytes, formatRelative, ItemViewer, KindFilter, LockScreen, MEDIA_KINDS, ScrollToTop, SearchBar, UndoDelete, type ClipplyClient } from './index';
 
 const DEVICE = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 
@@ -26,7 +29,7 @@ class FakeLibrary {
 
   list(f: ListFilter = {}): ClipView[] {
     const q = f.query?.toLowerCase();
-    return this.items.filter((i) => matchesFilter(i.meta, f, Date.now(), DEVICE) && (!q || `${i.meta.title ?? ''} ${i.preview}`.toLowerCase().includes(q)));
+    return this.items.filter((i) => matchesFilter(i.meta, f, Date.now()) && (!q || `${i.meta.title ?? ''} ${i.preview}`.toLowerCase().includes(q)));
   }
 
   client(copy = vi.fn(async () => {})): ClipplyClient {
@@ -96,6 +99,150 @@ beforeEach(() => {
   lib.add('b', 'https://clipply.dev', 'url', Date.now() - 120_000);
 });
 afterEach(cleanup);
+
+/** Deletes waiting for an undo happen now. */
+const leaveApp = (): void => void window.dispatchEvent(new Event('pagehide'));
+
+describe('undo delete', () => {
+  afterEach(() => vi.useRealTimers());
+  const shown = async (client: ClipplyClient) => (await client.list({})).items.map((v) => v.id);
+
+  it('hides a clip at once, brings it back untouched, and deletes for good when the time is up', async () => {
+    vi.useFakeTimers();
+    const base = lib.client();
+    const remove = vi.spyOn(base, 'remove');
+    const client = optimistic(base);
+    client.removeWithUndo(['a']);
+    expect(await shown(client)).toEqual(['b']);
+    expect(client.removal()).toEqual({ count: 1 });
+    client.undoRemove();
+    await vi.advanceTimersByTimeAsync(UNDO_MS * 2);
+    expect(await shown(client)).toEqual(['b', 'a']);
+    expect(remove).not.toHaveBeenCalled();
+
+    client.removeWithUndo(['a']);
+    await vi.advanceTimersByTimeAsync(UNDO_MS - 1);
+    client.removeWithUndo(['b']); // joins the first, and both get the full time
+    expect(client.removal()).toEqual({ count: 2 });
+    await vi.advanceTimersByTimeAsync(UNDO_MS - 1);
+    expect(remove).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(['a', 'b']);
+    expect(client.removal()).toBeNull();
+    expect(await shown(client)).toEqual([]);
+  });
+
+  it('keeps a clip that was copied again meanwhile, even with no list on screen', async () => {
+    vi.useFakeTimers();
+    const base = lib.client();
+    const remove = vi.spyOn(base, 'remove');
+    const client = optimistic(base);
+    client.removeWithUndo(['a', 'b']);
+    lib.items.find((i) => i.id === 'a')!.meta.createdAt = Date.now() + 5;
+    await vi.advanceTimersByTimeAsync(UNDO_MS);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(['b']);
+    expect(await shown(client)).toEqual(['a']);
+  });
+
+  it('says so and shows the clip again when the delete fails', async () => {
+    const client = optimistic({ ...lib.client(), remove: async () => { throw new Error('disk full'); } });
+    client.removeWithUndo(['a']);
+    client.flushRemovals();
+    await waitFor(() => expect(client.removal()).toEqual({ count: 1, error: 'disk full' }));
+    expect(await shown(client)).toEqual(['b', 'a']);
+    client.undoRemove();
+    expect(client.removal()).toBeNull();
+  });
+
+  it('offers undo after deleting a card and several selected ones', async () => {
+    const user = userEvent.setup();
+    render(<ClipplyProvider client={lib.client()}><Screen /><UndoDelete className="" /></ClipplyProvider>);
+    await user.click(within((await screen.findByText('grocery list')).closest('article')!).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    expect(screen.getByRole('status').textContent).toContain('Clip deleted');
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2));
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Select' }));
+    await user.click(screen.getByRole('button', { name: 'Select text item' }));
+    await user.click(screen.getByRole('button', { name: 'Select link item' }));
+    await user.click(screen.getByRole('button', { name: 'Delete selected' }));
+    expect(await screen.findByText('2 clips deleted')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2));
+  });
+});
+
+describe('snippets with blanks', () => {
+  it('finds names in any script, once each, and leaves code and empty ones alone', () => {
+    expect(blanksIn('Hi {name}, {order no}. {নাম} { name } {} {0} {"a": 1} {a;b}')).toEqual(['name', 'order no', 'নাম']);
+    expect(fillBlanks('{a} {b} { a }', new Map([['a', '$& {b}']]))).toBe('$& {b} {b} $& {b}');
+  });
+
+  it('asks for the blanks, copies the filled text, and copies nothing when cancelled', async () => {
+    const user = userEvent.setup();
+    lib.add('s', 'Hi {name}, order {number} is ready', 'text', 5_000);
+    Object.assign(lib.items.find((i) => i.id === 's')!.meta, { snippet: true, favorite: true });
+    const client: ClipplyClient = { ...lib.client(), readBody: async () => new TextEncoder().encode('Hi {name}, order {number} is ready') };
+    const copy = vi.spyOn(client, 'copy');
+    render(<ClipplyProvider client={client}><ClipList filter={{ snippet: true }} /></ClipplyProvider>);
+    await user.click(await screen.findByRole('button', { name: 'Copy text item' }));
+    await user.type(await screen.findByLabelText('name'), 'Maya');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText('Copied')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Copy text item' }));
+    await user.type(await screen.findByLabelText('name'), 'Maya{Enter}');
+    await waitFor(() => expect(client.copyText).toHaveBeenCalledExactlyOnceWith('Hi Maya, order {number} is ready'));
+    expect(copy).not.toHaveBeenCalled();
+  });
+});
+
+describe('QR code of a clip', () => {
+  it('is readable by a scanner, in any script', () => {
+    for (const text of ['https://example.com/a?b=1', 'আমার সোনার বাংলা ☕', 'x'.repeat(MAX_QR_BYTES)]) {
+      const { d, n } = qrPath(text, 'L');
+      const scale = 4;
+      const w = (n + 8) * scale;
+      const px = new Uint8ClampedArray(w * w * 4).fill(255);
+      for (const [, c, r] of d.matchAll(/M(\d+) (\d+)h/g)) {
+        for (let y = 0; y < scale; y++) for (let x = 0; x < scale; x++) {
+          const i = (((Number(r) + 4) * scale + y) * w + (Number(c) + 4) * scale + x) * 4;
+          px[i] = px[i + 1] = px[i + 2] = 0;
+        }
+      }
+      expect(jsQR(px, w, w)?.data).toBe(text);
+    }
+  });
+
+  it('opens from the menu, and says when the text is too long', async () => {
+    const user = userEvent.setup();
+    let body = 'grocery list';
+    const client: ClipplyClient = { ...lib.client(), readBody: async () => new TextEncoder().encode(body) };
+    render(<ClipplyProvider client={client}><Screen /></ClipplyProvider>);
+    const open = async () => {
+      await user.click(within((await screen.findByText('grocery list')).closest('article')!).getByRole('button', { name: 'More' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Show as QR code' }));
+    };
+    await open();
+    expect(await screen.findByRole('img', { name: 'QR code of this clip' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    body = 'অ'.repeat(400);
+    await open();
+    expect(await screen.findByText(/too long for a QR code/)).toBeTruthy();
+  });
+});
+
+it('the lock screen keeps the app under it out of reach, and gives it back', () => {
+  const { rerender } = render(<><button type="button">Behind</button><LockScreen>pin</LockScreen></>);
+  const app = screen.getByText('Behind').closest<HTMLElement>('body > *')!;
+  expect(app.inert).toBe(true);
+  expect(screen.getByRole('dialog', { name: 'Clipply is locked' }).textContent).toContain('pin');
+  rerender(<button type="button">Behind</button>);
+  expect(app.inert).toBe(false);
+});
 
 describe('names, snippets, deletion times, filters and paste in order', () => {
   const card = async (text: string) => (await screen.findByText(text)).closest('article')!;
@@ -167,10 +314,15 @@ describe('names, snippets, deletion times, filters and paste in order', () => {
     const phone = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4aff';
     lib.add('old', 'from yesterday', 'text', new Date().setHours(0, 0, 0, 0) - 3_600_000);
     lib.items.find((i) => i.id === 'old')!.meta.originDeviceId = phone;
-    render(<ClipplyProvider client={lib.client()}><ClipList filter={{}} deviceNames={{ [phone]: 'Pixel' }} /></ClipplyProvider>);
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+    // The same phone before it was reinstalled: another id, one entry in the list.
+    const before = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4afe';
+    lib.add('older', 'before the reinstall', 'text', 1_000);
+    lib.items.find((i) => i.id === 'older')!.meta.originDeviceId = before;
+    render(<ClipplyProvider client={lib.client()}><ClipList filter={{}} deviceNames={{ [phone]: 'Pixel', [before]: 'Pixel' }} /></ClipplyProvider>);
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(4));
+    expect(within(screen.getByLabelText('Copied on')).getAllByRole('option').map((o) => o.textContent)).toEqual(['All devices', 'This device', 'Pixel']);
     await user.selectOptions(screen.getByLabelText('Copied on'), 'Pixel');
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2));
     await user.selectOptions(screen.getByLabelText('Copied when'), 'Yesterday');
     expect(await screen.findByText('from yesterday')).toBeTruthy();
     await user.selectOptions(screen.getByLabelText('Copied on'), 'This device');
@@ -282,7 +434,8 @@ describe('shared UI', () => {
 
     await user.click(within(screen.getAllByRole('article')[1]!).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
-    expect(lib.list().map((i) => i.id)).not.toContain('img');
+    leaveApp();
+    await waitFor(() => expect(lib.list().map((i) => i.id)).not.toContain('img'));
   });
 
   it('shows an add, delete and favorite at once and rolls each back when the platform fails', async () => {
@@ -349,7 +502,6 @@ describe('shared UI', () => {
 
   it('selects several gallery tiles and deletes them together', async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     lib.add('img1', '', 'image', Date.now() - 60_000);
     lib.add('img2', '', 'image', Date.now() - 50_000);
     lib.add('doc', '', 'file', Date.now() - 30_000);
@@ -362,13 +514,13 @@ describe('shared UI', () => {
     expect(screen.getByText('2 selected')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Delete selected' }));
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    leaveApp();
     // Text clips outside the gallery are untouched.
-    expect(lib.list().map((i) => i.id).sort()).toEqual(['a', 'b', 'img1']);
+    await waitFor(() => expect(lib.list().map((i) => i.id).sort()).toEqual(['a', 'b', 'img1']));
   });
 
   it('selects several items and favorites or deletes them together', async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<ClipplyProvider client={lib.client()}><Screen /></ClipplyProvider>);
     await screen.findAllByRole('article');
     await user.click(screen.getByRole('button', { name: 'Select' }));
@@ -381,6 +533,7 @@ describe('shared UI', () => {
     await user.click(screen.getByRole('button', { name: 'Select' }));
     await user.click(screen.getByRole('button', { name: 'Select all' }));
     await user.click(screen.getByRole('button', { name: 'Delete selected' }));
+    leaveApp();
     await waitFor(() => expect(lib.list()).toHaveLength(0));
   });
 
@@ -423,6 +576,8 @@ describe('shared UI', () => {
     render(<ClipplyProvider client={{ ...lib.client(), remove }}><ItemViewer item={lib.list()[0]!} onClose={onClose} /></ClipplyProvider>);
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+    leaveApp();
     expect(remove).toHaveBeenCalledWith(['b']);
   });
 

@@ -8,6 +8,7 @@ const RETENTION = [1, 7, 30, 90, 365, 0];
 export function SettingsScreen({ rt }: { rt: Runtime }) {
   const [s, setS] = useState<MobileSettings>(rt.settings());
   const [note, setNote] = useState<string | null>(null);
+  const [locked, setLocked] = useState(rt.lock.isOn());
   const update = (patch: Partial<MobileSettings>): void => {
     rt.updateSettings(patch).then((next) => {
       setS(next);
@@ -42,6 +43,14 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
         </SettingRow>
         <StoragePanel />
         <SimilarPanel />
+      </SettingsSection>
+      <SettingsSection title="App lock">
+        <SwitchRow
+          label="Lock Clipply"
+          hint="Asks for your fingerprint or screen lock when you open Clipply after a minute away. Also blocks screenshots of Clipply and empties its home screen widget."
+          checked={locked}
+          onChange={(on) => rt.lock.set(on).then(setLocked, (e: unknown) => setNote(friendlyError(e)))}
+        />
       </SettingsSection>
       <SettingsSection title="Text in images" description={OCR_LANGUAGES_NOTE}>
         <OcrLanguageRows value={s.ocrLanguages} onChange={(ocrLanguages) => update({ ocrLanguages })} />

@@ -12,6 +12,7 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(ClipplyNativePlugin::class.java)
         super.onCreate(savedInstanceState)
+        AppLock.protect(this)
     }
 
     override fun onStart() {

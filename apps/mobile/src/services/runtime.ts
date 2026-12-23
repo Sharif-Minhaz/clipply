@@ -16,6 +16,7 @@ import { decodeImage } from './images';
 import { log } from './log';
 import { recognizeWith, tesseract } from './ocr';
 import { openCapacitorDb } from './sqlite';
+import { widgetItems } from './widget';
 
 /** Same shape as the desktop vault file, so the Kotlin upload worker reads it too. */
 const VaultJson = z.object({
@@ -100,6 +101,13 @@ export interface Runtime extends BackupActions {
   settings(): MobileSettings;
   updateSettings(patch: Partial<MobileSettings>): Promise<MobileSettings>;
   captureNow(): Promise<string>;
+  lock: {
+    isOn(): boolean;
+    /** Asks first; resolves with whether it is on now. */
+    set(on: boolean): Promise<boolean>;
+    /** Shows the phone's own prompt; false when cancelled. */
+    unlock(): Promise<boolean>;
+  };
   /** Saves a copy of the problem log where the person picks; false when cancelled. */
   saveLog(): Promise<boolean>;
 }
@@ -260,6 +268,22 @@ export async function boot(): Promise<Runtime> {
   captureOnFocus();
   await ClipplyNative.addListener('inbox', () => void drainInbox());
   // Check-only: one anonymous GET to GitHub (native HTTP, like link previews), on every cold start, then at most daily on resume.
+  let locked = (await ClipplyNative.lockState()).on;
+
+  let widgetTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Several changes in a row (a sync) fill the widget once. */
+  const updateWidget = (delayMs = 1_000): void => {
+    clearTimeout(widgetTimer);
+    widgetTimer = setTimeout(() => {
+      void (async () => {
+        if ((await ClipplyNative.widgetWanted()).wanted) await ClipplyNative.widgetSet({ items: await widgetItems(library) });
+      })().catch((error: unknown) => log.warn('widget not updated', { error }));
+    }, delayMs);
+  };
+  library.subscribe(() => updateWidget());
+  await ClipplyNative.addListener('widgetPlaced', () => updateWidget(0));
+  updateWidget();
+
   const updateListeners = new Set<() => void>();
   const updateChecker = new UpdateChecker({
     currentVersion: appVersion,
@@ -419,6 +443,7 @@ export async function boot(): Promise<Runtime> {
     signOut: async () => {
       await ClipplyNative.pasteQueueStop();
       await account.signOut();
+      updateWidget(0);
     },
     renameAccount: (name) => account.renameAccount(name),
     syncNow: () => account.sync(),
@@ -472,6 +497,15 @@ export async function boot(): Promise<Runtime> {
       return settings;
     },
     captureNow: readClipboard,
+    lock: {
+      isOn: () => locked,
+      set: async (on) => {
+        locked = (await ClipplyNative.lockSet({ on })).on;
+        if (!locked) updateWidget(0);
+        return locked;
+      },
+      unlock: async () => (await ClipplyNative.lockAsk()).ok,
+    },
     async saveLog() {
       const { data } = await ClipplyNative.logRead();
       return (await ClipplyNative.saveDocument({ name: `clipply-log-${new Date().toISOString().slice(0, 10)}.txt`, data })).saved;

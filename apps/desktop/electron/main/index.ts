@@ -1,4 +1,4 @@
-import { app, dialog, BrowserWindow, clipboard, ClipboardItem, globalShortcut, ipcMain, nativeImage, Notification, safeStorage, shell } from 'electron';
+import { app, dialog, BrowserWindow, clipboard, ClipboardItem, globalShortcut, ipcMain, nativeImage, Notification, powerMonitor, safeStorage, shell } from 'electron';
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { generateDeviceKeys, initCrypto } from '@clipply/crypto';
@@ -19,6 +19,7 @@ import { DesktopCore, isPng, type ClipboardWrite, type QueueStep } from './core'
 import { activeAppClasses } from './clipboard/activeApp';
 import { tesseractRecognizer } from './ocr/tesseract';
 import { registerIpc } from './ipc';
+import { AppLock } from './lock';
 import { defaultScreenshotDir, watchScreenshots } from './screenshot/watcher';
 import type { Settings } from './settings';
 import { GNOME_BINDING, gnomeNextShortcutInstalled, gnomeShortcutInstalled, installGnomeNextShortcut, installGnomeShortcut } from './shortcuts/gnome';
@@ -80,6 +81,7 @@ async function main(): Promise<void> {
   const dbPath = join(userData, 'clipply.db');
   const vaultPath = join(userData, 'vault.v1');
   const chunkDir = join(userData, 'chunks');
+  const sessionPath = join(userData, 'session.v1');
   const appRoot = app.getAppPath();
   const icon = join(appRoot, 'resources', 'icon.png');
   const startHidden = process.argv.includes('--hidden');
@@ -184,7 +186,7 @@ async function main(): Promise<void> {
     : null;
   if (library && vault) {
     const env = import.meta.env;
-    const sessions = sessionStore(safeStorage, join(userData, 'session.v1'));
+    const sessions = sessionStore(safeStorage, sessionPath);
     account = new AccountController({
       baseUrl: env.MAIN_VITE_API_URL || undefined,
       db,
@@ -235,7 +237,11 @@ async function main(): Promise<void> {
     if (win && !win.isDestroyed()) win.webContents.send(channel);
   };
 
+  const lock = new AppLock({ kv: kvRepo(db), onChange: () => send(CH.statusChanged) });
+  await lock.load();
+
   const status = async (): Promise<DesktopStatus> => ({
+    lock: lock.state,
     vault: vaultState.status,
     ...(vaultState.status === 'error' ? { vaultError: vaultState.reason } : {}),
     keyringBackend: keyringBackend(safeStorage),
@@ -297,6 +303,19 @@ async function main(): Promise<void> {
     return `1 of ${step.total} copied. Paste it, then ${shortcut ? `press ${NEXT_SHORTCUT.replaceAll('+', ' + ')} for the next one.` : 'choose Copy next clip in the tray menu. For a keyboard shortcut, see Settings, Desktop.'}`;
   };
 
+  const wipeAndRestart = (...more: string[]): void => {
+    db.close();
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+    for (const path of [vaultPath, ...more]) rmSync(path, { force: true });
+    rmSync(chunkDir, { recursive: true, force: true });
+    if (process.platform === 'linux') relaunchAfterExit(process.argv.slice(1));
+    else app.relaunch();
+    quitting = true;
+    app.exit(0);
+  };
+
   const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
   registerIpc({
     ipcMain,
@@ -318,17 +337,10 @@ async function main(): Promise<void> {
     },
     resetVault: async () => {
       if (vaultState.status === 'ready') throw new Error('vault is healthy; refusing to reset');
-      db.close();
-      rmSync(dbPath, { force: true });
-      rmSync(`${dbPath}-wal`, { force: true });
-      rmSync(`${dbPath}-shm`, { force: true });
-      rmSync(vaultPath, { force: true });
-      rmSync(chunkDir, { recursive: true, force: true });
-      if (process.platform === 'linux') relaunchAfterExit(process.argv.slice(1));
-      else app.relaunch();
-      quitting = true;
-      app.exit(0);
+      wipeAndRestart();
     },
+    lock,
+    eraseDevice: async () => wipeAndRestart(sessionPath),
     account: () => account,
     updates,
     openReleasePage: async () => shell.openExternal((await updates.state()).url),
@@ -346,6 +358,13 @@ async function main(): Promise<void> {
   win.once('ready-to-show', () => {
     if (!startHidden) win?.show();
   });
+
+  win.on('blur', () => lock.away());
+  win.on('hide', () => lock.away());
+  win.on('focus', () => lock.back());
+  powerMonitor.on('suspend', () => lock.lockNow());
+  // macOS and Windows; on Linux the window losing focus starts the clock.
+  powerMonitor.on('lock-screen', () => lock.lockNow());
 
   library?.subscribe(() => {
     send(CH.changed);

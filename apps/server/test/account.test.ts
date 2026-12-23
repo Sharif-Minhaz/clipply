@@ -486,6 +486,30 @@ describe('AccountController (shared by desktop and Android)', () => {
     expect((await pc.account.api.pull(0)).changes).toHaveLength(1);
   });
 
+  it('leaves earlier installs of this device out of the other devices, but not a connected device of the same name', async () => {
+    h.clock.now += 61_000; // past the sign-in rate limit window
+    const first = await app('same-names', 'Laptop');
+    await first.signIn();
+    const join = async () => {
+      const next = await app('same-names', 'Laptop');
+      await next.signIn();
+      const pending = (await first.account.devices()).find((d) => d.status === 'pending')!;
+      await first.account.startApproval(pending.id);
+      await next.account.enrollment();
+      await first.account.confirmApproval(pending.id);
+      await next.account.acceptEnrollment();
+      await next.account.devices();
+      return { ...next, id: pending.id };
+    };
+    const firstId = (await first.account.devices())[0]!.id;
+    const old = await join();
+    expect(await first.account.deviceNames()).toEqual({ [old.id]: 'Laptop' });
+    await first.account.revoke(old.id);
+    expect(await first.account.deviceNames()).toEqual({});
+    const reinstalled = await join();
+    expect(await reinstalled.account.deviceNames()).toEqual({ [firstId]: 'Laptop' });
+  });
+
   it('renames the account: everything keeps working, the other devices learn it, and it is the name to sign in with', async () => {
     h.clock.now += 61_000; // past the sign-in rate limit window
     const desk = await app('old-name', 'Desk');

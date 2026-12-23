@@ -5,6 +5,7 @@ import { withFlags } from '@clipply/sync-engine/flags';
 
 import { useClipply } from './client';
 import { useClipMenu } from './clipMenu';
+import { useCopyClip } from './copyClip';
 import { busyClick, useTouchGestures, zoomScroller } from './hooks';
 import { ActionSelect, IconButton, KIND_ICON, KIND_LABEL, Spinner } from './components';
 import { ImageEditor } from './imageEditor';
@@ -34,6 +35,7 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
   // `item` is as it was when opened; changes made here show here.
   const [meta, setMeta] = useState(item.meta);
   const menu = useClipMenu({ ...item, meta }, [], (flags) => setMeta((m) => withFlags(m, flags)));
+  const copier = useCopyClip({ id: item.id, meta });
   const [body, setBody] = useState<Uint8Array | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -46,8 +48,8 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
   // The image editor has its own Escape (and asks before throwing edits away).
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(editing);
-  // The menu closes itself on Escape as well.
-  editingRef.current = editing || menu.isOpen;
+  // The menu and the form for a snippet's blanks close themselves on Escape as well.
+  editingRef.current = editing || menu.isOpen || copier.isOpen;
 
   useEffect(() => {
     if (!load) return;
@@ -73,10 +75,10 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
   const remove = (): void => {
     // Optimistic: the list hides the item now and brings it back if the delete fails.
     onClose();
-    void client.remove([item.id]);
+    client.removeWithUndo([item.id]);
   };
   const copy = async (): Promise<void> => {
-    await client.copy(item.id);
+    if (!(await copier.copy())) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
@@ -178,6 +180,7 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
             ))}
         </footer>}
         {menu.element}
+        {copier.element}
       </div>
     </div>
   );

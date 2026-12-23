@@ -5,8 +5,9 @@ import { AccountName, ClipKind, DeviceName, MAX_FILE_BYTES, Millis, OcrLanguages
 import { exportBackup, importBackup, MAX_CAPTURE_BYTES, type AccountController, type ClipLibrary, type UpdateChecker } from '@clipply/sync-engine';
 import type { Logger } from '@clipply/logger';
 
-import { CH, type DesktopStatus } from '../shared/api';
+import { CH, MIN_PASSCODE, type DesktopStatus } from '../shared/api';
 import { isPng, type DesktopCore } from './core';
+import type { AppLock } from './lock';
 import { SettingsPatch } from './settings';
 
 /** Structural subset of ipcMain so the guard logic is testable. */
@@ -20,7 +21,8 @@ const Filter = z.object({
   pinned: z.boolean().optional(),
   favorite: z.boolean().optional(),
   snippet: z.boolean().optional(),
-  deviceId: z.union([Id, z.literal('this')]).optional(),
+  devices: z.array(Id).max(10_000).optional(),
+  notDevices: z.array(Id).max(10_000).optional(),
   from: Millis.optional(),
   to: Millis.optional(),
   query: z.string().max(500).optional(),
@@ -44,6 +46,9 @@ const ManualInput = z.discriminatedUnion('type', [
 ]);
 const Passphrase = z.string().min(MIN_PASSPHRASE_LENGTH).max(1024);
 const MAX_BACKUP_BYTES = 1024 ** 3;
+const Passcode = z.string().min(1).max(1024);
+/** What works while locked. `remove`: a delete whose undo time ends then; it shows nothing. */
+const WHILE_LOCKED: ReadonlySet<string> = new Set([CH.status, CH.unlock, CH.lockErase, CH.hideWindow, CH.remove]);
 
 export interface IpcDeps {
   ipcMain: IpcMainLike;
@@ -57,6 +62,9 @@ export interface IpcDeps {
   pasteInOrder: (ids: readonly string[]) => Promise<string>;
   hideWindow: () => void;
   resetVault: () => Promise<void>;
+  lock: AppLock;
+  /** Deletes everything Clipply keeps on this computer and restarts. */
+  eraseDevice: () => Promise<void>;
   account: () => AccountController | null;
   updates: UpdateChecker;
   /** Opens the URL of the current update state in the system browser. */
@@ -80,6 +88,7 @@ export function registerIpc(d: IpcDeps): void {
         d.log.warn('rejected IPC from untrusted frame', { channel });
         throw new Error('untrusted sender');
       }
+      if (d.lock.state === 'locked' && !WHILE_LOCKED.has(channel)) throw new Error('Clipply is locked.');
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(`invalid arguments for ${channel}`);
       try {
@@ -142,6 +151,14 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.installShortcut, z.tuple([]), () => d.installShortcut());
   handle(CH.hideWindow, z.tuple([]), () => d.hideWindow());
   handle(CH.resetVault, z.tuple([]), () => d.resetVault());
+  handle(CH.unlock, z.tuple([Passcode]), (passcode) => d.lock.unlock(passcode));
+  handle(CH.lockOn, z.tuple([Passcode.min(MIN_PASSCODE)]), (passcode) => d.lock.turnOn(passcode));
+  handle(CH.lockOff, z.tuple([Passcode]), (passcode) => d.lock.turnOff(passcode));
+  handle(CH.lockNow, z.tuple([]), () => d.lock.lockNow());
+  handle(CH.lockErase, z.tuple([]), () => {
+    if (d.lock.state !== 'locked') throw new Error('Clipply is not locked.');
+    return d.eraseDevice();
+  });
   handle(CH.updateState, z.tuple([]), () => d.updates.state());
   handle(CH.updateCheck, z.tuple([]), () => d.updates.check({ force: true }));
   handle(CH.updateOpen, z.tuple([]), () => d.openReleasePage());

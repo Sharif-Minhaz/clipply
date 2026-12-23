@@ -597,12 +597,15 @@ export class AccountController {
 
   /**
    * Names of the account's other devices, by id, for "from <device>" labels. Remembered on this device, so
-   * they show offline and for devices removed since.
+   * they show offline and for devices removed since. Earlier installs of this device (same name, no longer
+   * connected) are left out: their clips count as this device's own.
    */
   async deviceNames(): Promise<Record<string, string>> {
     const names = { ...((await kvRepo(this.d.db).get<Record<string, string>>(DEVICE_NAMES)) ?? {}) };
+    const own = names[this.identity.deviceId];
     delete names[this.identity.deviceId];
-    return names;
+    const ring = this.d.getKeyring();
+    return Object.fromEntries(Object.entries(names).filter(([id, name]) => name !== own || rosterEntry(ring, id)));
   }
 
   private namesAt = 0;

@@ -4,4 +4,10 @@
     <string name="title_activity_main">Clipply</string>
     <string name="package_name">co.lazycoders.clipply</string>
     <string name="custom_url_scheme">co.lazycoders.clipply</string>
+    <string name="widget_name">Clips and snippets</string>
+    <string name="widget_about">Shows your latest text clips and your snippets. A tap copies one. Anyone who sees your home screen can read them.</string>
+    <string name="widget_unfilled">Open Clipply to show your clips here</string>
+    <string name="widget_none">No text clips yet</string>
+    <string name="widget_locked">Clipply is locked, so this widget stays empty</string>
+    <string name="widget_copied">Copied</string>
 </resources>

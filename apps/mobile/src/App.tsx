@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { ClipboardPaste, Clipboard, Images, Laptop, Settings as SettingsIcon, Star } from 'lucide-react';
-import { AddClip, ClipList, ClipplyProvider, DevicesPanel, FirstRunServerPrompt, friendlyError, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, Segmented, SyncButton, TEXT_KINDS, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { AddClip, ClipList, ClipplyProvider, DevicesPanel, FirstRunServerPrompt, friendlyError, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, Segmented, SyncButton, TEXT_KINDS, UndoDelete, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
+import { LockGate } from './LockGate';
 import logo from './logo.png';
 import { log } from './services/log';
 import { boot, type Runtime } from './services/runtime';
@@ -37,7 +38,7 @@ export function App() {
   if (!rt) return <Centered><div aria-busy="true" className="size-8 animate-pulse rounded-full bg-raised" /></Centered>;
   return (
     <ClipplyProvider client={rt.client}>
-      <Shell rt={rt} />
+      <LockGate lock={rt.lock}><Shell rt={rt} /></LockGate>
     </ClipplyProvider>
   );
 }
@@ -65,6 +66,7 @@ function Shell({ rt }: { rt: Runtime }) {
       </main>
       {/* Bottom centre above the tab bar, level with the + button; under the + menu's dimmed backdrop (z-20). */}
       <ScrollToTop target={mainRef} className="absolute bottom-[calc(var(--tabbar)+1.25rem)] left-1/2 z-10 -translate-x-1/2" />
+      <UndoDelete className="absolute bottom-[calc(var(--tabbar)+5rem)] left-1/2 z-10 -translate-x-1/2 whitespace-nowrap" />
       <FirstRunServerPrompt account={rt.account} />
       <nav aria-label="Main" className="absolute inset-x-0 bottom-0 z-10 grid grid-cols-5 border-t border-line bg-raised px-1 pb-[env(safe-area-inset-bottom)] text-muted">
         {TABS.map(({ tab: t, label, icon: Icon }) => (

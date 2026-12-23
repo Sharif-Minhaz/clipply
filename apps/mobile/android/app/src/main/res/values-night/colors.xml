@@ -2,4 +2,8 @@
 <resources>
     <!-- The dark theme surface colour (color-surface in packages/ui/src/styles.css) -->
     <color name="splash_background">#111A1E</color>
+    <!-- The home screen widget: raised, ink and muted of the dark theme in styles.css -->
+    <color name="widget_surface">#1B1D1E</color>
+    <color name="widget_ink">#ECECEC</color>
+    <color name="widget_muted">#A0A5A6</color>
 </resources>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AppVersion, BackupPanel, CensorScreenshotsRow, friendlyError, Page, buttonClass, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
 
+import { LockSettings } from './Passcode';
 import type { DesktopStatus } from '../../electron/shared/api';
 import type { Settings } from '../../electron/main/settings';
 
@@ -19,7 +20,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   'electron-win32': 'Windows clipboard',
 };
 
-export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | null; onChanged: () => void }) {
+export function SettingsScreen({ status, onChanged }: { status: DesktopStatus; onChanged: () => void }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -55,7 +56,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
         <SwitchRow label="Save copied images" checked={settings.captureImages} onChange={(v) => void update({ captureImages: v })} />
         <SwitchRow
           label="Import new screenshots"
-          hint={status?.screenshotDir ? `${status.screenshotDir}${status.screenshotWatching ? '' : ' (waiting for this folder)'}` : undefined}
+          hint={status.screenshotDir ? `${status.screenshotDir}${status.screenshotWatching ? '' : ' (waiting for this folder)'}` : undefined}
           checked={settings.screenshots}
           onChange={(v) => void update({ screenshots: v })}
         />
@@ -67,7 +68,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
         />
       </SettingsSection>
 
-      {status?.provider === 'electron-win32' ? (
+      {status.provider === 'electron-win32' ? (
         // Finding the focused app on Windows needs a native call; activeApp.ts is X11 only (docs/desktop.md).
         <SettingsSection title="Excluded apps">
           <p className="text-sm text-muted">Not available on Windows yet. Password managers that mark their copies as private (KeePass, KeePassXC, Bitwarden and others) are skipped anyway.</p>
@@ -84,7 +85,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
           />
           <p className="text-xs text-muted">
             Find an app’s class by running <code className="font-mono">xprop WM_CLASS</code> and clicking its window.
-            {status?.session === 'wayland' && ' On Wayland this works for apps that run through XWayland only.'}
+            {status.session === 'wayland' && ' On Wayland this works for apps that run through XWayland only.'}
           </p>
         </div>
       </SettingsSection>
@@ -101,6 +102,8 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
         <SimilarPanel />
       </SettingsSection>
 
+      <LockSettings state={status.lock} />
+
       <SettingsSection title="Text in images" description={OCR_LANGUAGES_NOTE}>
         <OcrLanguageRows value={settings.ocrLanguages} onChange={(ocrLanguages) => void update({ ocrLanguages })} />
       </SettingsSection>
@@ -116,11 +119,11 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
           <span className="text-sm font-medium">
             Open Clipply with <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-medium">Super</kbd>{' + '}
             <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 font-sans text-xs font-medium">V</kbd>
-            {status?.session === 'wayland' && <span className="mt-0.5 block text-xs font-normal text-muted">Added as a GNOME custom shortcut. GNOME’s notification list moves to Super + M. Also adds Super + Shift + V: the next clip when you paste in order.</span>}
+            {status.session === 'wayland' && <span className="mt-0.5 block text-xs font-normal text-muted">Added as a GNOME custom shortcut. GNOME’s notification list moves to Super + M. Also adds Super + Shift + V: the next clip when you paste in order.</span>}
           </span>
-          {status?.gnomeShortcut ? (
+          {status.gnomeShortcut ? (
             <span className="text-sm font-medium text-accent">Ready</span>
-          ) : status?.session === 'wayland' ? (
+          ) : status.session === 'wayland' ? (
             <button
               type="button"
               onClick={() =>
@@ -137,7 +140,7 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
               Add shortcut
             </button>
           ) : (
-            <span className="text-sm text-muted">{status?.globalShortcut ? 'Ready' : 'Unavailable'}</span>
+            <span className="text-sm text-muted">{status.globalShortcut ? 'Ready' : 'Unavailable'}</span>
           )}
         </div>
       </SettingsSection>
@@ -149,11 +152,11 @@ export function SettingsScreen({ status, onChanged }: { status: DesktopStatus | 
       <SettingsSection title="Security" description="History is encrypted on disk with XChaCha20-Poly1305. The keys live in your system keyring.">
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2.5 text-sm">
           <dt className="text-muted">Key storage</dt>
-          <dd>{status?.keyringBackend === 'gnome_libsecret' ? 'GNOME Keyring' : status?.keyringBackend === 'dpapi' ? 'Windows (DPAPI)' : status?.keyringBackend}</dd>
+          <dd>{status.keyringBackend === 'gnome_libsecret' ? 'GNOME Keyring' : status.keyringBackend === 'dpapi' ? 'Windows (DPAPI)' : status.keyringBackend}</dd>
           <dt className="text-muted">Clipboard access</dt>
-          <dd>{(status && PROVIDER_LABEL[status.provider]) ?? status?.provider}</dd>
+          <dd>{(status && PROVIDER_LABEL[status.provider]) ?? status.provider}</dd>
           <dt className="text-muted">Unreadable clips</dt>
-          <dd>{status?.corrupt ?? 0}</dd>
+          <dd>{status.corrupt ?? 0}</dd>
         </dl>
       </SettingsSection>
     </Page>

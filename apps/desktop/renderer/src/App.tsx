@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
 import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star, TextQuote } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, TEXT_KINDS, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { AddClip, AppVersion, ClipList, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, TEXT_KINDS, UndoDelete, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
 import type { DesktopStatus } from '../../electron/shared/api';
 import { DevicesScreen } from './DevicesScreen';
+import { PasscodeLock } from './Passcode';
 import { SettingsScreen } from './SettingsScreen';
 import { VaultProblem } from './VaultProblem';
 
@@ -36,13 +37,20 @@ export function useStatus(): [DesktopStatus | null, () => void] {
   return [status, refresh];
 }
 
+/** Nothing of the app is mounted before it is known not to be locked. */
 export function App() {
-  const [tab, setTab] = useState<Tab>('clipboard');
   const [status, refresh] = useStatus();
+  if (!status) return <div className="h-screen bg-surface" />;
+  if (status.lock === 'locked') return <PasscodeLock />;
+  return <Shell status={status} refresh={refresh} />;
+}
+
+function Shell({ status, refresh }: { status: DesktopStatus; refresh: () => void }) {
+  const [tab, setTab] = useState<Tab>('clipboard');
   const pendingApprovals = usePendingApprovals(window.clipply.account);
   const mainRef = useRef<HTMLElement>(null);
 
-  if (status && status.vault !== 'ready') return <VaultProblem status={status} />;
+  if (status.vault !== 'ready') return <VaultProblem status={status} />;
 
   return (
     <div className="flex h-screen bg-surface text-ink">
@@ -68,26 +76,24 @@ export function App() {
           >
             <Icon aria-hidden strokeWidth={1.75} className="size-4" />
             {label}
-            {t === 'clipboard' && status && <span className="ml-auto text-xs font-normal text-muted tabular-nums">{status.items}</span>}
+            {t === 'clipboard' && <span className="ml-auto text-xs font-normal text-muted tabular-nums">{status.items}</span>}
             {t === 'devices' && <PendingApprovalsBadge count={pendingApprovals} className="ml-auto" />}
           </button>
         ))}
         <div className="mt-auto space-y-1">
-          {status && (
-            <button
-              type="button"
-              onClick={() => void window.clipply.updateSettings({ monitoring: !status.monitoring }).then(refresh)}
-              title={status.monitoring ? 'Pause watching the clipboard' : 'Resume watching the clipboard'}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-ink/5"
-            >
-              <span aria-hidden className={`mx-1 size-2 shrink-0 rounded-full ${status.monitoring ? 'bg-accent' : 'bg-muted/50'}`} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-ink">{status.monitoring ? 'Watching the clipboard' : 'Paused'}</span>
-                <span className="block tabular-nums">{status.activity.reduce((a, b) => a + b, 0)} in the last 24 hours</span>
-              </span>
-              {status.monitoring ? <Pause aria-hidden strokeWidth={1.75} className="size-4" /> : <Play aria-hidden strokeWidth={1.75} className="size-4" />}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void window.clipply.updateSettings({ monitoring: !status.monitoring }).then(refresh)}
+            title={status.monitoring ? 'Pause watching the clipboard' : 'Resume watching the clipboard'}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs text-muted transition-colors hover:bg-ink/5"
+          >
+            <span aria-hidden className={`mx-1 size-2 shrink-0 rounded-full ${status.monitoring ? 'bg-accent' : 'bg-muted/50'}`} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-ink">{status.monitoring ? 'Watching the clipboard' : 'Paused'}</span>
+              <span className="block tabular-nums">{status.activity.reduce((a, b) => a + b, 0)} in the last 24 hours</span>
+            </span>
+            {status.monitoring ? <Pause aria-hidden strokeWidth={1.75} className="size-4" /> : <Play aria-hidden strokeWidth={1.75} className="size-4" />}
+          </button>
         </div>
       </nav>
       <div className="relative isolate min-w-0 flex-1">
@@ -96,15 +102,16 @@ export function App() {
         {tab !== 'devices' && (
           <div className="px-6 pt-4 empty:hidden"><JoinRequestBanner account={window.clipply.account} onReview={() => setTab('devices')} /></div>
         )}
-        {tab === 'clipboard' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ snippet: false }} add empty="Nothing copied yet. Copy something anywhere and it lands here." />}
-        {tab === 'favorites' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ favorite: true, snippet: false }} empty="Star a clip to keep it here for quick access." />}
+        {tab === 'clipboard' && <HistoryScreen censor={status.censorScreenshots} base={{ snippet: false }} add empty="Nothing copied yet. Copy something anywhere and it lands here." />}
+        {tab === 'favorites' && <HistoryScreen censor={status.censorScreenshots} base={{ favorite: true, snippet: false }} empty="Star a clip to keep it here for quick access." />}
         {tab === 'snippets' && <HistoryScreen key="snippets" censor={false} base={{ snippet: true }} add empty="Save text you use often, such as an address or a reply. Add one here, or choose Save as snippet in the menu of any text clip." />}
-        {tab === 'media' && <HistoryScreen censor={status?.censorScreenshots ?? true} base={{ kinds: MEDIA_KINDS }} grid empty="No images or files yet. Copy an image or add a file and it shows up here." />}
+        {tab === 'media' && <HistoryScreen censor={status.censorScreenshots} base={{ kinds: MEDIA_KINDS }} grid empty="No images or files yet. Copy an image or add a file and it shows up here." />}
         {tab === 'devices' && <DevicesScreen />}
         {tab === 'settings' && <SettingsScreen status={status} onChanged={refresh} />}
       </main>
       {/* Bottom centre, level with the + button in the corner. */}
       <ScrollToTop target={mainRef} className="absolute bottom-9.5 left-1/2 z-10 -translate-x-1/2" />
+      <UndoDelete className="absolute bottom-6 left-1/2 z-10 -translate-x-1/2" />
       <FirstRunServerPrompt account={window.clipply.account} />
       </div>
     </div>

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { CloudOff, KeyRound, Laptop, LogOut, Pause, Play, QrCode, RefreshCw, ScanLine, ShieldCheck, Smartphone, Trash, UserRound, type LucideProps } from 'lucide-react';
-import qrcode from 'qrcode-generator';
 import type { SignInInput } from '@clipply/shared-schemas';
 import type { AccountStatus, DeviceInfo } from '@clipply/sync-engine';
 
+import { QrSvg } from './qrCode';
 import { RenameButton, RenameForm, rowButton } from './rename';
 import { buttonClass, Segmented, SettingsSection } from './settings';
 import { Spinner } from './components';
@@ -379,26 +379,6 @@ export function SyncButton({ account }: { account: AccountClient }) {
 function confirmSignOut(pending: number): boolean {
   const unsynced = pending > 0 ? ` ${pending} change${pending === 1 ? " hasn't" : "s haven't"} synced yet and will be lost.` : '';
   return window.confirm(`Sign out? This deletes the clipboard history and keys on this device. Clips already synced stay in your account.${unsynced}`);
-}
-
-/** Dark modules on a white square, so any scanner reads it in either theme. */
-export function QrSvg({ text, label }: { text: string; label: string }) {
-  const path = useMemo(() => {
-    const qr = qrcode(0, 'M');
-    qr.addData(text);
-    qr.make();
-    const n = qr.getModuleCount();
-    let d = '';
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
-    return { d, n };
-  }, [text]);
-  const size = path.n + 8; // 4-module quiet zone on each side
-  return (
-    <svg role="img" aria-label={label} viewBox={`-4 -4 ${size} ${size}`} shapeRendering="crispEdges" className="mx-auto block size-56 rounded-lg">
-      <rect x={-4} y={-4} width={size} height={size} fill="#fff" />
-      <path d={path.d} fill="#000" />
-    </svg>
-  );
 }
 
 /** Where a connected phone scans a new device's QR. */

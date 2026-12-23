@@ -114,6 +114,8 @@ Protocol details: [docs/encryption.md §5](encryption.md#5-protocols).
 - **Images:** shown and copied from memory (`blob:` URLs, Android content provider); no plaintext file is written.
 - **Android backups:** `allowBackup="false"`, cloud backup and device transfer excluded.
 - **Logs:** content and secrets redacted; desktop log at `~/.config/Clipply/logs/main.log` (`0600`, rotated at 2 MB).
+- **App lock** (optional): keeps out someone holding the unlocked phone or sitting at the unlocked computer. It is not another layer of encryption: whoever can read this login's files and keyring on the desktop does not need the passcode.
+- **Home screen widget** (Android, only if you place it): shows clip text to anyone who sees the home screen. Its copy of the texts is Keystore-encrypted, and removed with the widget, on sign-out and by the app lock.
 - **Password-manager clips** are skipped (Android `EXTRA_IS_SENSITIVE`, Linux `x-kde-passwordManagerHint`).
 
 ## Android permissions

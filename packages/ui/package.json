@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./blanks": "./src/blanks.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {

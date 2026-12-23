@@ -215,12 +215,12 @@ describe('ClipLibrary', () => {
     const { id: phone } = (await other.capture({ type: 'text', text: 'from the phone' }))!;
     await lib.load();
     const phoneId = lib.get(phone)!.meta.originDeviceId;
-    expect(lib.list({ deviceId: phoneId }).map((v) => v.id)).toEqual([phone]);
-    expect(lib.list({ deviceId: 'this' }).map((v) => v.id)).toEqual([first]);
+    expect(lib.list({ devices: [phoneId] }).map((v) => v.id)).toEqual([phone]);
+    expect(lib.list({ notDevices: [phoneId] }).map((v) => v.id)).toEqual([first]);
     const { createdAt } = lib.get(phone)!.meta;
     expect(lib.list({ from: createdAt }).map((v) => v.id)).toEqual([phone]);
     expect(lib.list({ to: createdAt }).map((v) => v.id)).toEqual([first]);
-    expect(lib.page({ deviceId: phoneId, to: createdAt }).total).toBe(0);
+    expect(lib.page({ devices: [phoneId], to: createdAt }).total).toBe(0);
   });
 
   it('applies retention but keeps pinned and favorite items', async () => {

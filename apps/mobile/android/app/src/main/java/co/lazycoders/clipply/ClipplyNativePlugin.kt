@@ -56,6 +56,8 @@ class ClipplyNativePlugin : Plugin() {
 
     fun windowFocused() = notifyListeners("windowFocus", JSObject())
 
+    fun widgetPlaced() = notifyListeners("widgetPlaced", JSObject())
+
     // ── secure storage ──────────────────────────────────────────────────────────────────────
 
     @PluginMethod
@@ -130,6 +132,45 @@ class ClipplyNativePlugin : Plugin() {
     @PluginMethod
     fun pasteQueueStop(call: PluginCall) = guard(call) {
         PasteQueue.stop(context)
+        call.resolve()
+    }
+
+    // ── app lock, home screen widget ────────────────────────────────────────────────────────
+
+    @PluginMethod
+    fun lockState(call: PluginCall) = call.resolve(JSObject().put("on", AppLock.isOn(context)))
+
+    /** Resolves with `ok: false` when the person cancelled. */
+    @PluginMethod
+    fun lockAsk(call: PluginCall) = guard(call) {
+        if (AppLock.canAsk(context)) AppLock.ask(activity, "Unlock Clipply") { call.resolve(JSObject().put("ok", it)) }
+        else call.resolve(JSObject().put("ok", true))
+    }
+
+    /** Turning it on or off asks as well. Resolves with whether it is on now. */
+    @PluginMethod
+    fun lockSet(call: PluginCall) = guard(call) {
+        val on = call.getBoolean("on")!!
+        val apply = {
+            AppLock.set(activity, on)
+            call.resolve(JSObject().put("on", on))
+        }
+        when {
+            AppLock.canAsk(context) -> AppLock.ask(activity, if (on) "Lock Clipply" else "Turn off the lock") { ok ->
+                if (ok) apply() else call.resolve(JSObject().put("on", !on))
+            }
+            on -> call.reject("Set a screen lock in the phone's settings first: Clipply uses the same one.")
+            else -> activity.runOnUiThread { apply() }
+        }
+    }
+
+    /** Whether a widget is placed that may show clips (ClipWidget.kt). */
+    @PluginMethod
+    fun widgetWanted(call: PluginCall) = call.resolve(JSObject().put("wanted", ClipWidget.wanted(context)))
+
+    @PluginMethod
+    fun widgetSet(call: PluginCall) = guard(call) {
+        ClipWidget.set(context, call.getArray("items")!!)
         call.resolve()
     }
 

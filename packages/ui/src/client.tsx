@@ -1,9 +1,9 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import type { ClipKind, OcrLanguage } from '@clipply/shared-schemas';
 import type { ClipFlags, ClipPage, ClipView, LinkPreview, ListFilter, ManualInput, StorageStats } from '@clipply/sync-engine';
 
 import type { ImageType } from './imageTools';
-import { optimistic } from './optimistic';
+import { optimistic, type UiClient } from './optimistic';
 
 /**
  * Everything the shared UI may ask of a platform. Desktop implements it over IPC to the main
@@ -61,15 +61,27 @@ export interface ClipplyClient {
   clear(kinds?: readonly ClipKind[]): Promise<number>;
 }
 
-const ClipplyContext = createContext<ClipplyClient | null>(null);
+const ClipplyContext = createContext<UiClient | null>(null);
 
 /** Wraps `client` in the optimistic layer: adds, deletes and flag changes show before the platform confirms. */
 export function ClipplyProvider({ client, children }: { client: ClipplyClient; children: ReactNode }) {
   const value = useMemo(() => optimistic(client), [client]);
+  // Deletes waiting for an undo happen when the app is left: the system may end it before their time is up.
+  useEffect(() => {
+    const onHide = (): void => {
+      if (document.visibilityState === 'hidden') value.flushRemovals();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', value.flushRemovals);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', value.flushRemovals);
+    };
+  }, [value]);
   return <ClipplyContext.Provider value={value}>{children}</ClipplyContext.Provider>;
 }
 
-export function useClipply(): ClipplyClient {
+export function useClipply(): UiClient {
   const client = useContext(ClipplyContext);
   if (!client) throw new Error('useClipply() needs a <ClipplyProvider>');
   return client;

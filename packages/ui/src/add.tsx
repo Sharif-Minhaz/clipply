@@ -200,7 +200,7 @@ function TextComposer({ initial, snippet, error, onCancel, onSave }: { initial: 
         <textarea
           ref={ref}
           aria-label="Text to add"
-          placeholder="Type or paste a note, link or code…"
+          placeholder={snippet ? 'Type or paste the text. A blank such as {name} is asked for each time you copy it.' : 'Type or paste a note, link or code…'}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
