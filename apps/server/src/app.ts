@@ -10,6 +10,7 @@ import { accountRoutes, authRoutes } from './modules/auth/routes';
 import { clipboardRoutes } from './modules/clipboard/routes';
 import { deviceRoutes } from './modules/devices/routes';
 import { runGc } from './modules/maintenance/gc';
+import { publicShareRoutes, shareRoutes } from './modules/share/routes';
 import { blobStore } from './modules/storage/blobs';
 import { storageRoutes } from './modules/storage/routes';
 import { syncRoutes } from './modules/sync/routes';
@@ -66,6 +67,9 @@ export function createApp(d: AppDeps): Express {
   if (blobs.routes) v1.use('/storage/blob', rateLimit(store, 'blob', 600, 60, now), blobs.routes);
   v1.use('/auth', rateLimit(store, 'auth', 30, 60, now), authRoutes({ store, jwtSecret: config.JWT_SECRET, signupPassword: config.SIGNUP_PASSWORD, now }));
 
+  // Before `authed`: whoever has the link needs no account.
+  v1.use('/share', publicShareRoutes(store, now));
+
   const authed = Router();
   authed.use(auth(store, config.JWT_SECRET, now));
   authed.use(rateLimit(store, 'api', 600, 60, now));
@@ -75,6 +79,7 @@ export function createApp(d: AppDeps): Express {
   authed.use('/sync', requireAuthorizedDevice, syncRoutes(store, now, destroyBlob));
   authed.use('/items', requireAuthorizedDevice, clipboardRoutes(store));
   authed.use('/storage', requireAuthorizedDevice, rateLimit(store, 'storage', 300, 60, now), storageRoutes(store, blobs, now));
+  authed.use('/share', requireAuthorizedDevice, shareRoutes(store, now));
 
   // Vercel Cron calls this with `Authorization: Bearer $CRON_SECRET`.
   v1.get('/internal/gc', async (req, res) => {

@@ -1,7 +1,7 @@
 <!-- title: Privacy policy · Clipply -->
 <!-- description: What Clipply stores, what it cannot read, who processes it, and how to delete it. -->
 <h1>Privacy policy</h1>
-<p class="updated">Effective 6 December 2026</p>
+<p class="updated">Effective 30 December 2026</p>
 
 <p>Clipply keeps a history of what you copy and syncs it between your devices. This policy covers the Clipply apps for Android, Linux and Windows and the Clipply sync service. In short, your clipboard content is end-to-end encrypted. We cannot read it, we don't sell anything, and the apps contain no ads, analytics or trackers.</p>
 
@@ -18,15 +18,18 @@
 </ul>
 <p>We, our hosting providers, and anyone who gained access to our servers would see only random-looking data.</p>
 
+<p><strong>Secret links.</strong> When you share a text as a secret link, the app encrypts it with a new key that is only in the link, after the # sign. Browsers do not send that part to us. Anyone who has the link can read the text, once.</p>
+
 <h2>3. What our server can read</h2>
 <p>To sign you in and keep devices in sync, the server stores the following in readable form.</p>
 <table>
   <tr><th>Data</th><th>Why</th></tr>
-  <tr><td>Your Google account ID and email address</td><td>To identify your account when you sign in with Google. We do not receive your Google password, contacts or anything else from your Google account.</td></tr>
+  <tr><td>The name you chose for your account</td><td>To find your account when you sign in, and to show it on your devices. It can be any name; we do not ask for an email address. Accounts made when Clipply still used Google sign-in may also hold the Google account ID and email address from then. They are no longer used, and we delete them if you ask.</td></tr>
   <tr><td>Each device's name, platform (for example Android), app version, public keys, approval status, and the times it was added, last seen and last synced</td><td>To show your devices, let you approve or remove them, and deliver keys only to approved devices.</td></tr>
   <tr><td>Sign-in sessions, stored only as one-way hashes of the tokens, with their expiry</td><td>To keep you signed in and detect stolen tokens.</td></tr>
   <tr><td>For each item: a random ID, revision and order numbers, whether it was deleted, when it changed, and the size of its encrypted data</td><td>To sync changes in the right order and resolve conflicts.</td></tr>
-  <tr><td>Short-lived request counters, keyed by your account or, before sign-in, by your IP address</td><td>To prevent abuse. They expire within minutes.</td></tr>
+  <tr><td>For each secret link: a one-way hash of its ID, when it ends, and the size of its encrypted text</td><td>To show the text once and delete it. We do not store who made the link.</td></tr>
+  <tr><td>Short-lived request counters, keyed by your account or, before sign-in and when opening a secret link, by your IP address</td><td>To prevent abuse. They expire within minutes; the count of secret links you made ends with the day.</td></tr>
 </table>
 <p>Our hosting provider also records standard request logs (IP address, time, requested path, status). The apps redact clipboard content, keys and tokens from their own logs, which stay on your device.</p>
 
@@ -34,13 +37,12 @@
 <p>We use these companies to run the service. Each one only gets what it needs.</p>
 <table>
   <tr><th>Provider</th><th>Role</th><th>What it handles</th></tr>
-  <tr><td>Google</td><td>Sign-in</td><td>Your sign-in with your Google account, under <a href="https://policies.google.com/privacy">Google's privacy policy</a>.</td></tr>
   <tr><td>Vercel</td><td>Hosts the sync API and this website</td><td>Requests to the API, including IP addresses in its logs, and the encrypted data passing through.</td></tr>
-  <tr><td>MongoDB Atlas</td><td>Database</td><td>The data in section 3 and the encrypted items.</td></tr>
+  <tr><td>MongoDB Atlas</td><td>Database</td><td>The data in section 3 and the encrypted items and secret links.</td></tr>
   <tr><td>Cloudinary</td><td>File storage</td><td>Encrypted images and files that are too large to store in the database. It sees only encrypted data and its size.</td></tr>
   <tr><td>GitHub</td><td>Downloads and update checks</td><td>When the app checks for a new version, or you download it, GitHub sees your IP address.</td></tr>
 </table>
-<p>On Android, text recognition and QR code scanning use Google's ML Kit through Google Play services. The image is processed on your phone, and Google may collect usage and diagnostic information about these features under its own terms.</p>
+<p>On Android, text recognition and QR code scanning use Google's ML Kit through Google Play services. The image is processed on your phone, and Google may collect usage and diagnostic information about these features under <a href="https://policies.google.com/privacy">its own terms</a>.</p>
 
 <h2>5. Things the apps do on their own</h2>
 <ul>
@@ -57,6 +59,7 @@
 <h2>7. How long we keep data</h2>
 <ul>
   <li>Items are kept until you delete them. When you delete an item, its encrypted content is removed right away, and its stored file within a day. A small deletion marker, so your other devices remove it too, is kept for 30 days.</li>
+  <li>The encrypted text behind a secret link is deleted when the link is opened, or after 24 hours.</li>
   <li>Removed devices are deleted after 30 days. Sign-in sessions end 90 days after last use. Sync receipts are kept for 7 days. Earlier versions of device key envelopes are kept for up to a year, so a device that was offline can catch up.</li>
   <li>When you delete your account, we delete all of the above within 30 days.</li>
 </ul>
@@ -65,15 +68,15 @@
 <ul>
   <li>Delete single items, or your whole history, in the app.</li>
   <li>Remove a device in the app's device list. It loses access to new items.</li>
-  <li>To delete your account and everything stored on our server, contact us at {{CONTACT}} from the email address of your account, or follow the steps on the <a href="/support">support page</a>.</li>
+  <li>To delete your account and everything stored on our server, contact us at {{CONTACT}} with the name of your account, or follow the steps on the <a href="/support">support page</a>.</li>
   <li>You can ask us what data we hold about you, and to correct it. Depending on where you live, you may have further rights under laws such as the GDPR. We will respond within 30 days.</li>
 </ul>
 
 <h2>9. Security</h2>
-<p>Items are encrypted with XChaCha20-Poly1305, using a separate key for each item. Keys are exchanged between your devices with X25519 public keys. The design and source code are public in our <a href="{{REPO}}">repository</a>. Because only you hold the keys, we cannot recover your history if you lose all your devices and your recovery key.</p>
+<p>Items are encrypted with XChaCha20-Poly1305, using a separate key for each item. Secret links use AES-256-GCM, which browsers have built in. Keys are exchanged between your devices with X25519 public keys. The design and source code are public in our <a href="{{REPO}}">repository</a>. Because only you hold the keys, we cannot recover your history if you lose all your devices and your recovery key.</p>
 
 <h2>10. Children</h2>
-<p>Clipply is not directed at children under 13, and signing in requires a Google account, which has its own age limits.</p>
+<p>Clipply is not directed at children under 13.</p>
 
 <h2>11. Changes</h2>
 <p>If we change this policy, we will update the date above. We will announce significant changes in the app or in the release notes before they take effect.</p>

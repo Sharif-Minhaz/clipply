@@ -399,7 +399,7 @@ export class ClipLibrary {
   /** A text clip as plain text, formatting dropped. */
   async plainText(id: string): Promise<string> {
     const kind = this.get(id)?.meta.kind;
-    if (!kind || !TEXT_KINDS.has(kind)) throw new TypeError('only text can be pasted in order');
+    if (!kind || !TEXT_KINDS.has(kind)) throw new TypeError('only text clips can be used as plain text');
     const text = fromUtf8(await this.readBody(id));
     return kind === 'html' ? htmlToText(text) : text;
   }

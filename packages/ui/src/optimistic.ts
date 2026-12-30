@@ -167,6 +167,7 @@ export function optimistic(inner: ClipplyClient): UiClient {
     copy: (id) => inner.copy(id),
     copyText: (text) => inner.copyText(text),
     pasteInOrder: (ids) => inner.pasteInOrder(ids),
+    shareClip: (id) => inner.shareClip(id),
     copyImageTypes: inner.copyImageTypes,
     copyImage: (data, mime) => inner.copyImage(data, mime),
     recognizeText: (id, languages) => inner.recognizeText(id, languages),

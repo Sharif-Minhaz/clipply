@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# The only way anyone (you or an agent) runs checks in this project.
+#   .agentforge/verify            list the tiers
+#   .agentforge/verify changed    run one tier from .agentforge/verify.conf
+#   .agentforge/verify quick lint task   run several, stop at the first failure
+#   .agentforge/verify changed:src/cart   only the tests in that folder
+#   .agentforge/verify report     where did the time go?
+# It skips work that already passed on identical files, lets only one run happen
+# at a time, stops hung commands, and prints failures only.
+version=0.12.0
+set -uo pipefail
+row() {   # a tier from verify.conf on stdin: "<limit>|<command>". 1: not set up. 2: a line that would check nothing, or not what you think
+  local rows limit cmd
+  rows=$(grep -E "^[[:space:]]*$1[[:space:]]*\|") || { echo "No tier '$1' in .agentforge/verify.conf."; return 1; }
+  [[ "$rows" != *$'\n'* ]] || { echo "The tier $1 has $(wc -l <<<"$rows") lines in .agentforge/verify.conf. Join them with && or delete the wrong one."; return 2; }
+  limit=$(cut -d'|' -f2 <<<"$rows" | tr -d '[:space:]')
+  cmd=$(cut -d'|' -f3- <<<"$rows" | sed 's/^[[:space:]]*//')
+  [[ "$limit" =~ ^[0-9]*\.?[0-9]+[smhd]?$ && "$limit" == *[1-9]* ]] || { echo "The tier $1 needs a time limit in seconds in .agentforge/verify.conf, not '$limit'."; return 2; }
+  [[ -n "$cmd" && "$cmd" != \#* ]] || { echo "The tier $1 has no command in .agentforge/verify.conf."; return 2; }
+  printf '%s|%s\n' "$limit" "$cmd"
+}
+if [ "${1:-}" = --command ]; then   # agentforge run create asks what a tier runs, with the committed verify.conf on stdin
+  line=$(row "${2:-}"); rc=$?; [ $rc -ne 0 ] || line=${line#*|}; echo "$line"; exit $rc
+fi
+for tool in git node timeout flock sha256sum; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool. Install it and run agentforge doctor."; exit 127; }
+done
+# It checks the checkout it lies in, wherever it is called from: helpers call the one in their worktree by its path.
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+root=$(git rev-parse --show-toplevel) || exit 1
+[ "$root" = "$(pwd -P)" ] || { echo "$(pwd -P) is only a folder of the Git project $root. Run git init in it, or agentforge init in $root."; exit 1; }
+conf="$root/.agentforge/verify.conf"
+state="${VERIFY_STATE:-$root/.agentforge/cache}"
+mkdir -p "$state/objects" "$state/steps" || exit 1
+
+if [ $# -gt 1 ]; then
+  for one in "$@"; do
+    case "$one" in
+      quick|lint|ui)
+        grep -qE "^[[:space:]]*$one[[:space:]]*\|" "$conf" || { echo "skip $one (optional and not set up in this project)"; continue; } ;;
+    esac
+    "$root/.agentforge/verify" "$one" || exit $?
+  done; exit 0
+fi
+tier="${1:-}"; only=""
+case "$tier" in changed:*) only="${tier#*:}"; tier=changed;; esac
+if [ -z "$tier" ]; then
+  echo "agentforge $version. Tiers (name | time limit in seconds | command):"; grep -vE '^\s*(#|$)' "$conf"; exit 0
+fi
+[[ "$tier" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid tier: $tier"; exit 2; }
+if [ "$tier" = report ]; then
+  cat "$state"/steps/*.jsonl 2>/dev/null | awk '
+    { match($0, /"step":"[^"]*"/); s = substr($0, RSTART + 8, RLENGTH - 9); n[s]++
+      c[s] += /"cached":true/; f[s] += /"ok":false/ && !/"status":"fallback"/; match($0, /"ms":[0-9]+/); ms[s] += substr($0, RSTART + 5, RLENGTH - 5) }
+    END { for (s in n) printf "%s: %d runs, %d skipped by cache, %d failed, %d s total\n", s, n[s], c[s], f[s], ms[s] / 1000 }' | sort
+  exit 0
+fi
+[ "$tier" = full ] && VERIFY_FORCE=1      # the merge check never trusts the cache
+
+git check-ignore -q .agentforge/cache/x || { echo "Add this line to .agentforge/.gitignore first: cache/"; exit 2; }
+gd=$(git rev-parse --absolute-git-dir)
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+# Copies of Git's index keep its time (cp -p): with a new time Git would miss an edit of the same length in the same second.
+tree() (   # fingerprint of all tracked and new files; never writes to .git
+  flock 8 || exit 1
+  if [ -f "$gd/index" ]; then cp -p "$gd/index" "$state/index" || exit 1; else rm -f "$state/index"; fi
+  export GIT_INDEX_FILE="$state/index" GIT_OBJECT_DIRECTORY="$state/objects"
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES="$common/objects"
+  {
+    git add -u &&
+    # Sandboxes put placeholder devices such as .bashrc here; take real files only.
+    git ls-files -zo --exclude-standard |
+      while IFS= read -r -d '' f; do if [ -f "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
+      git update-index --add -z --stdin &&
+    # Keep the verification config and scripts in the snapshot. Drafts and lessons do not affect it.
+    git ls-files -z .agentforge/work .agentforge/cache .agentforge/lessons.md .agentforge/install.local.json |
+      git update-index -z --force-remove --stdin
+  } 2>"$state/git-error" || exit 1
+  git write-tree
+) 8>"$state/index-lock"
+note() {
+  local event
+  event=$(node -e '
+    const [step, tree, commit, scope, elsewhere, status, cached, ms, rc] = process.argv.slice(1);
+    const {AGENTFORGE_RUN, TASK_ID, AGENT_ROLE, AGENT_TOOL} = process.env;
+    console.log(JSON.stringify({ts: new Date().toISOString(), v: 2, run: AGENTFORGE_RUN ?? null,
+      task: TASK_ID ?? "none", step, agent: AGENT_ROLE ?? "main", tool: AGENT_TOOL ?? "unknown",
+      tree, commit, scope: scope || null, ...(elsewhere && {changedElsewhere: JSON.parse(elsewhere)}), status, ok: status === "passed", cached: cached === "true", ms: +ms, rc: +rc}));
+  ' "$tier" "$t" "$commit" "$only" "$elsewhere" "$@") || return 1
+  printf '%s\n' "$event" >>"$state/steps/$(date +%F)-$$.jsonl" || return 1
+  if [ -n "${VERIFY_EVENT_FILE:-}" ]; then printf '%s\n' "$event" >>"$VERIFY_EVENT_FILE" || return 1; fi
+}
+
+setup() {   # what else decides the result: the tools in the command, the usual runtimes, the installed packages. A new version has another time or size
+  local IFS=$'\n' dir packages=(); shopt -s nullglob
+  for dir in {,*/,*/*/}node_modules; do   # the list of the installer knows packages inside of packages, the folders know what was done by hand. Other names with a dot are caches
+    [[ "$dir" == *node_modules/* ]] || packages+=("$dir"/{.package-lock.json,.modules.yaml,.yarn-integrity,.yarn-state.yml} "$dir"/[!.]* "$dir"/@*/*)
+  done
+  printf '%s\n' $(type -P node bun deno python3 $(grep -oE '[[:alnum:]_.][[:alnum:]_./-]*' <<<"$cmd")) "${packages[@]}" {.venv,venv}/lib/python*/site-packages vendor/composer/installed.json |
+    xargs -d '\n' stat -L -c '%n %s %y' 2>/dev/null
+}
+look() {   # what is to be checked now, and what is known about exactly that
+  local line rc
+  line=$(row "$tier" <"$conf"); rc=$?
+  if [ $rc -eq 1 ] && [ "$tier" = changed ]; then   # this project cannot trace changes: prove it with all unit tests
+    only=""; tier=task; line=$(row task <"$conf"); rc=$?
+  fi
+  [ $rc -eq 0 ] || { echo "$line Tell the user, do not run other test commands."; exit 2; }
+  limit=${line%%|*}; cmd=${line#*|}
+  [ -n "$only" ] && cmd="${cmd/--testmon /} $(printf %q "$only")"   # testmon would skip unchanged tests
+  t=$(tree) && [ -n "$t" ] || { echo "ERROR: could not fingerprint the files:"; grep -v "^warning" "$state/git-error" | head -5; exit 1; }
+  commit=$(git rev-parse -q --verify HEAD || true)
+  # The fingerprint knows a submodule only by its commit, so with edits in one nothing is known.
+  if [ -f .gitmodules ] && GIT_OPTIONAL_LOCKS=0 git status --porcelain=v2 | grep -qE '^[12] [^ ]+ S.(M|.U)'; then VERIFY_FORCE=1; fi
+  base=""
+  if [ "$tier" = changed ] && [ -z "$only" ] && [[ "$cmd" == .agentforge/changed\ * ]]; then base=$(.agentforge/changed --base 2>/dev/null) || base=""; fi
+  key=$(printf '%s\n' v2 "$t" "$tier" "$cmd" "$limit" "$commit" "$base" "${CHANGED_BASE:-}" "${VERIFY_ENV:-}" "$(setup)" "$(sha256sum .agentforge/verify .agentforge/changed)" | sha256sum | cut -c1-20)
+  result="$state/$key.result"; log="$state/$key.log"
+  previous=$(cat "$result" 2>/dev/null || true)
+}
+known() { [ -z "${VERIFY_FORCE:-}" ] && [ "$previous" = passed ] && [ -f "$log" ]; }
+folder() { if [ -d "$only" ]; then echo "$only"; else dirname "$only"; fi; }   # for a single test file the folder it is in, because it tests its neighbours
+part() { GIT_ALTERNATE_OBJECT_DIRECTORIES="$state/objects" git ls-tree -r "$1" -- "$(folder)"; }   # the checked folder in a fingerprint
+elsewhere=""   # what changed outside that folder during the check, when nothing in it uses that
+apart() {      # sets it, or says what the folder may use
+  [[ "$cmd" == .agentforge/changed\ * ]] || { echo "Files changed elsewhere, and only for .agentforge/changed is it known which ones a check reads."; return 1; }
+  elsewhere=$(GIT_ALTERNATE_OBJECT_DIRECTORIES="$state/objects" git diff-tree -r -z --no-renames --name-status "$t" "$now" | .agentforge/map --apart "$(folder)") && [[ "$elsewhere" == "apart ["* ]] && { elsewhere=${elsewhere#apart }; return; }
+  head -3 <<<"$elsewhere"; elsewhere=""; return 1   # also when the map is missing, or an older one that you changed by hand
+}
+save_result() {
+  printf '%s\n' "$1" >"$result.tmp" && mv -f "$result.tmp" "$result"
+}
+ran() {   # what the test runner says it ran, so nobody has to run it again to know, and what is still to be checked
+  sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^(Ran [0-9]+ test|ℹ tests [0-9]+|[= ]*Tests:? +[0-9]+ |[= ]*[0-9]+ (passed|passing)|OK \([0-9]+ test|test result: ok|ok +[^ ]+)|^WARN' | sed 's/^[= ]*/  /; s/[= ]*$//' | head -8
+  [ -z "$only" ] || echo "  Only this folder was checked. Unless you are a helper, finish with: .agentforge/verify quick lint task"
+}
+# What gives database code away: SQL, the usual libraries, calls on something named db.
+DB='insert +into |delete +from |update +[^ ]+ +set |(create|alter|drop) +table |sqlite|postgres|psycopg|mysql|mariadb|mongoose|mongodb|pymongo|prisma|drizzle|typeorm|sequelize|knex|kysely|sqlalchemy|django\.db|activerecord|eloquent|database/sql|gorm\.io|sqlx|diesel::|(^|[^a-z0-9_])db(::|\.(insert|update|delete|select|query|exec|execute|prepare|run|transaction|begin|commit)[^a-z])'
+principles() {   # the same for the principles that cost data when somebody forgets them: changed lines of code, tests left out
+  local hit code='\.([cm]?[jt]sx?|vue|svelte|py|go|rs|php|rb|java|kts?|cs|swift|scala|dart|exs?|sql)$'
+  hit=$({ GIT_INDEX_FILE="$mine" git diff -i -G"$DB" --diff-filter=d --name-only HEAD
+          git ls-files -zo --exclude-standard | grep -zE "$code" | xargs -0r grep -liE -D skip "$DB" --; } 2>/dev/null |
+        grep -E "$code" | grep -vE '(^|[/._-])(tests?|specs?|__tests__)[/._-]|Tests?\.' | head -3 | tr '\n' ' ')
+  [ -z "$hit" ] || echo "  PRINCIPLES to follow: database code changed (${hit% }). Repository pattern and ACID, see .agentforge/principles.md."
+}
+lessons() {   # agents may skip the map, but never this: show saved lessons for the area they just changed
+  case "$tier" in changed|task) ;; *) return 0;; esac
+  local files line area word mine; mine=$(mktemp); cp -p "$gd/index" "$mine" 2>/dev/null   # git diff would write to the real one
+  files=$({ GIT_INDEX_FILE="$mine" git diff --name-only HEAD; git ls-files -o --exclude-standard; } 2>/dev/null | grep -v '^\.agentforge/'); principles; rm -f "$mine"
+  grep '^- \[' .agentforge/lessons.md 2>/dev/null | while IFS= read -r line; do
+    area=${line#- [}; area=${area%%]*}
+    for word in ${area//,/ }; do grep -qiF -- "$word" <<<"$files" && { echo "  LESSON to follow: ${line#- }"; break; }; done
+  done
+  [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || .agentforge/trace --after "$tier" 2>/dev/null; return 0
+}
+slow() {   # new tests that make the check much slower cost time on every later change
+  [ "$1" -gt "${VERIFY_SLOW:-10000}" ] || return 0
+  local best; best=$(cat "$state"/steps/*.jsonl 2>/dev/null | grep "\"step\":\"$tier\"" | grep '"ok":true,"cached":false' | sed 's/.*"ms":\([0-9]*\).*/\1/' | sort -n | head -1)
+  [ -n "$best" ] && [ "$1" -gt $((best * 3)) ] && GIT_OPTIONAL_LOCKS=0 git status --porcelain -uall | grep -qiE '(^|[/._ -])(test|spec)s?[/._-]|_test\.|Test\.' || return 0
+  echo "SLOW: $tier took $((best / 1000)) s before and $(($1 / 1000)) s now. If your new tests cause it, make them fast before you finish: one server and a few users for all of them, no real waiting."
+}
+exec 9>"$state/lock"; busy=""; flock -n 9 || busy=1
+look
+if [ -n "$busy" ] && ! known; then   # one check at a time, but an answer that is already known needs no turn
+  flock -w 1800 9 || { echo "QUEUE TIMEOUT $tier"; exit 75; }
+  look
+fi
+if known; then
+  echo "PASS $tier${only:+ in $only} (already passed on these exact files)"; ran; lessons
+  note passed true 0 0; exit $?
+fi
+save_result pending || exit 1         # interrupted checks and failed reruns cannot leave an older pass usable
+s=$(date +%s%3N)
+timeout -k 5 "$limit" env ${base:+"CHANGED_BASE=$base"} bash -c "$cmd" >"$log" 2>&1 9>&- </dev/null & check=$!
+trap 'kill "$check" 2>/dev/null; wait "$check"; exit 130' INT TERM HUP   # Ctrl-C ends the check too, not only this script
+wait "$check"; rc=$?; trap - INT TERM HUP
+ms=$(( $(date +%s%3N) - s ))
+if [ $rc -eq 0 ]; then
+  now=$(tree); outcome=passed; also=""
+  if [ "$now" != "$t" ] || [ "$(git rev-parse -q --verify HEAD || true)" != "$commit" ]; then
+    # A helper's folder is checked while others write elsewhere. That pass counts if the folder does not use what they wrote, but cannot be used again.
+    outcome=stale; also=", not saved: other files changed meanwhile"
+    if [ -z "$only" ] || [ -z "$now" ] || [ -z "$(part "$t")" ] || [ "$(part "$t")" != "$(part "$now")" ] || ! apart; then
+      save_result stale || exit 1
+      echo "STALE $tier: files or HEAD changed during the check. Run it again against the new snapshot."
+      note stale false "$ms" 75; exit 75
+    fi
+  fi
+  save_result $outcome || exit 1
+  echo "PASS $tier${only:+ in $only} (${ms} ms$also)"; ran; slow "$ms"; lessons
+  # Same files, same command, first a failure and now a pass: the test decides by luck.
+  [ "$previous" = failed ] && echo "FLAKY: the previous check failed for this snapshot and command. Check time, order, environment, network and leftover state."
+  note passed false "$ms" 0; exit $?
+fi
+if [ $rc -eq 3 ] && [ "$tier" = changed ] && [ -z "$only" ]; then   # it could not trace the change: prove it the slow way
+  cat "$log"; save_result fallback || exit 1; note fallback false "$ms" 3 || exit 1; exec 9>&-; exec "$root/.agentforge/verify" task
+fi
+save_result failed || exit 1
+[ $rc -eq 124 ] && echo "TIME LIMIT of ${limit}s reached"
+echo "FAIL $tier rc=$rc (${ms} ms), full log: $log"
+tail -n "${VERIFY_TAIL:-60}" "$log"
+if [[ "$root" != */.agentforge/work/runs/* ]] && grep -q '\.agentforge/work/runs/' "$log"; then
+  echo "NOTE: the runner also ran the worktrees of a tracked run in .agentforge/work/runs. Finish or cancel that run, or exclude .agentforge/ in the runner's settings."
+fi
+slow "$ms"; note failed false "$ms" "$rc"; lessons; exit $rc

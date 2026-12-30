@@ -116,6 +116,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.copy, z.tuple([Id]), (id) => core().copy(id));
   handle(CH.copyText, z.tuple([Text.min(1)]), (text) => core().copyText(text));
   handle(CH.pasteInOrder, z.tuple([z.array(Id).min(1).max(1000)]), (ids) => d.pasteInOrder(ids));
+  handle(CH.share, z.tuple([Id]), (id) => acct().shareClip(id));
   handle(CH.copyImage, z.tuple([Png]), (png) => core().copyImage(png));
   handle(CH.recognize, z.tuple([Id, OcrLanguages.optional()]), (id, languages) => lib().recognize(id, languages));
   handle(CH.recognizeImage, z.tuple([Png, OcrLanguages.optional()]), (png, languages) => lib().recognizeImage(png, 'image/png', languages));

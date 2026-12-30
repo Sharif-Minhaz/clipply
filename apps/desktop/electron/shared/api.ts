@@ -1,4 +1,4 @@
-import type { ClipKind, OcrLanguage, SignInInput } from '@clipply/shared-schemas';
+import type { ClipKind, OcrLanguage, ShareLink, SignInInput } from '@clipply/shared-schemas';
 import type { AccountStatus, ClipFlags, ClipPage, ClipView, DeviceInfo, LinkPreview, ListFilter, ManualInput, StorageStats, UpdateState } from '@clipply/sync-engine';
 
 import type { Settings, SettingsPatch } from '../main/settings';
@@ -11,6 +11,7 @@ export const CH = {
   copy: 'clips:copy',
   copyText: 'clips:copy-text',
   pasteInOrder: 'clips:paste-in-order',
+  share: 'clips:share',
   copyImage: 'clips:copy-image',
   recognize: 'clips:recognize',
   recognizeImage: 'clips:recognize-image',
@@ -111,6 +112,7 @@ export interface DesktopApi {
   copy(id: string): Promise<void>;
   copyText(text: string): Promise<void>;
   pasteInOrder(ids: readonly string[]): Promise<string>;
+  shareClip(id: string): Promise<ShareLink>;
   /** PNG only: what the Linux clipboard offers other apps. */
   copyImage(png: Uint8Array): Promise<void>;
   recognizeText(id: string, languages?: readonly OcrLanguage[]): Promise<string>;

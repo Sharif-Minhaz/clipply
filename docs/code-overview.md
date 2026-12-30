@@ -24,7 +24,7 @@ How the three apps — **desktop** (Electron), **mobile** (Capacitor + Kotlin) a
 | Package | Role | Used by |
 |---|---|---|
 | [`shared-schemas`](../packages/shared-schemas/src) | Zod schemas; TS types are `z.infer` of them | all |
-| [`crypto`](../packages/crypto/src) | `item.ts` (encrypt/decrypt one item), `keyring.ts`, `device.ts` (key-pairs, sealed envelopes, 12-digit code), `recovery.ts`, `backup.ts` | desktop, mobile |
+| [`crypto`](../packages/crypto/src) | `item.ts` (encrypt/decrypt one item), `keyring.ts`, `device.ts` (key-pairs, sealed envelopes, 12-digit code), `recovery.ts`, `backup.ts`, `share.ts` (secret links) | desktop, mobile |
 | [`database`](../packages/database/src) | `SqlDb` interface, `migrations.ts`, `itemRepo` / `outboxRepo` / `kvRepo`, `nodeSqlite.ts` | desktop, mobile |
 | [`sync-engine`](../packages/sync-engine/src) | All app logic: history, sync, account/vault, link previews, updates, backup | desktop, mobile |
 | [`api-client`](../packages/api-client/src) | `createApiClient()` → typed calls, `ApiError` kinds | sync-engine |
@@ -160,6 +160,7 @@ vercel.ts (cached MongoClient + app per warm instance)  |  local.ts (dev)
 | `vault/` | `GET /state`, `POST /init`, `GET /envelope`, `POST /claim/:deviceId`, `GET /enrollment`, `POST /envelopes`, `POST /recover` | Relays sealed, signed envelopes; checks signer is authorized |
 | `sync/` | `GET /head`, `GET /pull`, `POST /push` | `service.ts`: `applyPush` (conflict / stale epoch / idempotency), `pull` |
 | `storage/` | `POST /upload-signature`, `POST /confirm`, `GET /download-url` | `cloudinary.ts`: signs params, verifies Cloudinary response signature, `destroy` |
+| `share/` | `GET /`, `POST /open` (both public), `POST /` | Secret links: `shares.ts` stores and hands out once, `page.ts` is the self-contained page that decrypts in the browser |
 | `maintenance/` | `runGc()` | Deletes released blobs, orphan uploads, old tombstones |
 
 ### Data stores

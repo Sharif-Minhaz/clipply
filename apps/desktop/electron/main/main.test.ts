@@ -8,7 +8,7 @@ import { createKeyring, initCrypto } from '@clipply/crypto';
 import { migrate } from '@clipply/database';
 import { openTestDb } from '@clipply/database/testing';
 import { createLogger, type LogRecord } from '@clipply/logger';
-import { ClipLibrary, uuidv7, type CaptureInput } from '@clipply/sync-engine';
+import { ClipLibrary, uuidv7, type AccountController, type CaptureInput } from '@clipply/sync-engine';
 
 import { autostartEntry, setAutostart } from './autostart';
 import { fileChunkStore } from './chunkStore';
@@ -526,12 +526,12 @@ describe('DesktopCore + IPC', () => {
   });
 
   /** IPC handlers registered over `core`, by channel. */
-  function ipc(core: DesktopCore, library: ClipLibrary, lock = new AppLock({ kv: kvRepo(openTestDb()), onChange: () => {} }), eraseDevice = async () => {}) {
+  function ipc(core: DesktopCore, library: ClipLibrary, lock = new AppLock({ kv: kvRepo(openTestDb()), onChange: () => {} }), eraseDevice = async () => {}, account: AccountController | null = null) {
     const handlers = new Map<string, (e: { senderFrame: { url: string } | null }, ...a: unknown[]) => unknown>();
     const ipcMain: IpcMainLike = { handle: (c, l) => void handlers.set(c, l) };
     registerIpc({
       ipcMain, allowedOrigin: 'file://', core: () => core, library: () => library, log,
-      status: async () => ({}) as never, installShortcut: async () => {}, pasteInOrder: async (ids) => `queued ${ids.length}`, hideWindow: () => {}, resetVault: async () => {}, lock, eraseDevice, account: () => null, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
+      status: async () => ({}) as never, installShortcut: async () => {}, pasteInOrder: async (ids) => `queued ${ids.length}`, hideWindow: () => {}, resetVault: async () => {}, lock, eraseDevice, account: () => account, chooseBackupFile: async () => null, updates: {} as never, openReleasePage: async () => {}, installUpdate: async () => {},
     });
     return { handlers, call: (channel: string, ...a: unknown[]) => handlers.get(channel)!({ senderFrame: { url: 'file:///app' } }, ...a) };
   }
@@ -593,6 +593,16 @@ describe('DesktopCore + IPC', () => {
     expect(tries[5]!.waitMs).toBe(30_000);
     now += 30_000;
     expect((await lock.unlock('1234')).ok).toBe(true);
+  });
+
+  it('makes a secret link over IPC for a clip id only', async () => {
+    const { core, library } = await setup();
+    const shareClip = vi.fn(async () => ({ url: 'https://clipply.example.com/v1/share#id.key', expiresAt: 1 }));
+    const { call } = ipc(core, library, undefined, undefined, { shareClip } as unknown as AccountController);
+    const id = uuidv7();
+    expect(await call('clips:share', id)).toEqual({ url: 'https://clipply.example.com/v1/share#id.key', expiresAt: 1 });
+    expect(shareClip).toHaveBeenCalledExactlyOnceWith(id);
+    await expect(call('clips:share', '../x')).rejects.toThrow('invalid arguments');
   });
 
   it('hands out clips to paste in order, once each, without capturing them again', async () => {

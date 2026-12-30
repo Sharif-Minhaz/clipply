@@ -1,0 +1,228 @@
+#!/usr/bin/env node
+// .agentforge/map               overview of this project
+// .agentforge/map <words>       where it is, who calls it, its tests, its code, past lessons
+// .agentforge/map path <a> <b>  how file or function a reaches b
+// .agentforge/map unused        what could be deleted: exports, files, packages, copied code
+// (verify asks with --apart <folder> whether that folder uses what changed elsewhere)
+// Offline, no dependencies, always reads the current files. Follows imports in JS, TS, Vue, Svelte and Python;
+// in Go, Rust, PHP, Ruby, Java, Kotlin, C#, Swift, Scala and Dart it follows names that only one file defines.
+const fs = process.getBuiltinModule("node:fs");
+const { posix: path } = process.getBuiltinModule("node:path");
+const { spawnSync } = process.getBuiltinModule("node:child_process");
+const git = (...a) => spawnSync("git", a, { encoding: "utf8", maxBuffer: 1 << 28 }).stdout ?? "";
+process.chdir(path.join(path.dirname(process.argv[1]), "..")); // like verify: the checkout this file lies in
+process.chdir(git("rev-parse", "--show-toplevel").replace(/\n$/, "") || ".");
+
+const JS = /\.([cm]?[jt]sx?|vue|svelte)$/, OTHER = /\.(go|rs|php|rb|java|kt|cs|swift|scala|dart)$/;
+const isCode = (f) => (JS.test(f) || f.endsWith(".py") || OTHER.test(f)) && !/\.min\.js$/.test(f);
+const TEST = /[._](test|spec|pw)\.|(^|\/)(test_[^/]*|[^/]*_test)\.py$|(Tests?|Spec)\.(java|kt|cs|php|swift|scala)$|(^|\/)(tests?|spec|__tests__)\/.*\.\w+$|(^|\/)tests?\.rs$/;
+const files = [...new Set(git("ls-files", "-zco", "--exclude-standard").split("\0"))].filter(
+    (f) => f && !f.startsWith(".agentforge/") && !/(^|\/)(\.env(?!\.(example|sample|template)$)|node_modules\/|vendor\/)/.test(f) && fs.statSync(f, { throwIfNoEntry: false })?.isFile(),
+);
+const all = new Set(files), text = new Map(), uses = new Map(), usedBy = new Map(), names = new Map(), passes = new Map();
+for (const f of files) (uses.set(f, new Set()), usedBy.set(f, new Set()));
+const link = (from, to) => { if (to && to !== from) (uses.get(from).add(to), usedBy.get(to).add(from)); };
+
+// "@/*" style shortcuts from every tsconfig.json, jsconfig.json or tsconfig.base.json
+const alias = [];
+for (const f of files.filter((f) => /(^|\/)[jt]sconfig[^/]*\.json$/.test(f))) try {
+    const c = JSON.parse(fs.readFileSync(f, "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, "$1").replace(/,(\s*[}\]])/g, "$1")).compilerOptions ?? {}, home = path.dirname(f);
+    for (const [k, v] of Object.entries(c.paths ?? {})) for (const to of v) alias.push([k.replace("*", ""), path.join(home, c.baseUrl ?? ".", to.replace("*", "")), home]);
+    if (c.baseUrl) alias.push(["", path.join(home, c.baseUrl), home]);
+} catch {}
+// packages of this same repository, by name
+const local = new Map(), packages = [];
+for (const f of files.filter((f) => /(^|\/)package\.json$/.test(f))) try { const p = JSON.parse(fs.readFileSync(f, "utf8")); packages.push(p); if (p.name && f !== "package.json") local.set(p.name, path.dirname(f)); } catch {}
+const packageOf = (spec) => spec.split("/").slice(0, spec[0] === "@" ? 2 : 1).join("/");
+const ENDS = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".vue", ".svelte", "/index.ts", "/index.tsx", "/index.js", ".py", "/__init__.py", "/src/index.ts", "/src/index.tsx", "/src/index.js"];
+function places(spec, from) { // the files that could be meant
+    const bases = [];
+    if (spec.startsWith(".")) bases.push(path.join(path.dirname(from), spec));
+    else {
+        for (const [k, to, home] of alias) if (spec.startsWith(k) && (home === "." || from.startsWith(`${home}/`))) bases.push(path.join(to, spec.slice(k.length)));
+        const n = packageOf(spec);
+        if (local.has(n)) bases.push(path.join(local.get(n), spec.slice(n.length)), path.join(local.get(n), "src", spec.slice(n.length)));
+        bases.push(path.normalize(spec));
+    }
+    return bases.flatMap((base) => [base, base.replace(/\.[cm]?jsx?$/, "")]).flatMap((b) => ENDS.map((e) => b + e));
+}
+const find = (spec, from) => places(spec, from).find((f) => all.has(f));
+const open = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } }; // blocked files count as empty
+const NAMES = {
+    js: /^export\s+(?:default\s+)?(?:declare\s+|abstract\s+|async\s+)*(?:function\*?|class|const|let|var|type|interface|enum)\s+(\w+)/gm,
+    old: /^(?:(?:async\s+)?function\*?\s+(\w+)|class\s+(\w+)|(?:module\.)?exports\.(\w+)\s*=|\w+(?:\.prototype)?\.(\w+)\s*=\s*(?:async\s+)?(?:function|\())/gm,
+    py: /^(?:async def|def|class)\s+(\w+)/gm,
+    other: /^[ \t]*(?:(?:pub(?:\([^)]*\))?|public|private|protected|internal|static|final|abstract|sealed|open|override|async|data|unsafe|partial|virtual|readonly|suspend)\s+)*(?:func|fn|function|def|class|struct|interface|trait|enum|type|protocol|object|record)\s+(?:\([^)]*\)\s*)?(?:self\.)?([A-Za-z_]\w*)/gm,
+};
+// What a JavaScript file imports, as it is written there, and the calls where only the running code knows it. Comments do not count.
+const bare = (f) => text.get(f).replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\/.*|\/\*[\s\S]*?\*\//g, "$1");
+const CALL = String.raw`(?:(?<![\w$]|[^.]\.)(?:require(?:\.resolve)?|import)|\b(?:require|import)(?:Actual|Mock))\s*\(`;
+const IMPORT = new RegExp(String.raw`(?:\b(?:import|export)\b[^"'\`;]*?\bfrom|\bimport|${CALL})\s*["'\`]([\w@./#~$][^"'\`\n]*)["'\`]`, "g");
+const COMPUTED = new RegExp(String.raw`(?:${CALL}(?!\s*(["'\`])[^"'\`$\n]*\1\s*[,)])|\bimport\.meta\.glob|\brequire\.context\b).{0,30}`, "g");
+const imports = (f) => [...bare(f).matchAll(IMPORT)].map((m) => m[1].replace(/\?.*$/, ""));
+const computed = (f) => [...bare(f).matchAll(COMPUTED)].map((m) => m[0]);
+for (const f of files) {
+    if (!isCode(f)) continue;
+    const s = open(f), py = f.endsWith(".py"), specs = [], own = [];
+    text.set(f, s);
+    if (py) {
+        for (const m of s.matchAll(/^\s*(?:from\s+(\.*)([\w.]*)\s+import\s+([^\n#]*)|import\s+()()()([\w.]+))/gm)) {
+            const mod = (m[2] || m[7] || "").replaceAll(".", "/"), base = m[1] ? `./${"../".repeat(m[1].length - 1)}${mod}` : mod;
+            specs.push(base, `./${mod}`, `src/${mod}`);
+            for (const n of (m[3] ?? "").matchAll(/\w+/g)) specs.push(path.join(base, n[0]).replace(/^(?=\w)/, m[1] ? "./" : "")); // from package import module
+        }
+    } else if (JS.test(f)) specs.push(...imports(f));
+    for (const m of s.matchAll(/["'`]([^"'`\s]+\.\w{2,5})["'`]/g)) specs.push(m[1], `./${m[1]}`); // data files, workers
+    for (const spec of specs) link(f, find(spec, f));
+    for (const m of s.matchAll(/^export\s+(?:\*|\{[^}]*\})[^;\n]*from\s*["'`]([^"'`\n]+)["'`]/gm)) { const to = find(m[1], f); if (to) passes.set(f, (passes.get(f) ?? new Set()).add(to)); }
+    const old = JS.test(f) && !/^(export|import)\s/m.test(s); // require() style: everything at the top level counts
+    for (const m of s.matchAll(py ? NAMES.py : old ? NAMES.old : JS.test(f) ? NAMES.js : NAMES.other)) {
+        const n = m.slice(1).find(Boolean);
+        if (!own.some(([o]) => o === n)) own.push([n, s.slice(0, m.index + m[0].length).split("\n").length]);
+    }
+    names.set(f, own);
+}
+const wordsIn = new Map(), inWords = (f) => { if (!wordsIn.has(f)) wordsIn.set(f, new Set((text.get(f) ?? open(f)).match(/[A-Za-z_]\w*/g))); return wordsIn.get(f); };
+if (files.some((f) => OTHER.test(f) && text.has(f))) {
+    const home = new Map();
+    for (const [f, own] of names) if (OTHER.test(f) && !TEST.test(f)) for (const n of new Set(own.map(([n]) => n))) if (n.length > 3) home.set(n, home.has(n) ? null : f);
+    for (const f of text.keys()) if (OTHER.test(f)) for (const w of inWords(f)) link(f, home.get(w));
+}
+
+const few = (list, n = 8) => { const l = [...list]; return l.slice(0, n).join(", ") + (l.length > n ? ` and ${l.length - n} more` : "") || "none"; };
+const upward = (f) => { const seen = new Set([f]); for (const x of seen) for (const u of usedBy.get(x)) seen.add(u); return seen; };
+const testsOf = (f) => [...upward(f)].filter((x) => TEST.test(x));
+const real = (f) => [...usedBy.get(f)].filter((x) => !TEST.test(x));
+// The code without imports, re-exports and comment lines, at the same line numbers.
+const blank = (m) => m.replace(/[^\n]/g, " ");
+const body = (f) => (text.get(f) ?? "").replace(/^\s*(?:import\b[^;"'`]*["'`][^"'`\n]+["'`]|export\s+(?:type\s+)?(?:\*[^;"'`]*|\{[^}]*\}\s*)from\s*["'`][^"'`\n]+["'`]|from\s+[\w.]+\s+import\s+(?:\([^)]*\)|[^\n]*)|import\s+[\w., ]+$|use\s+[^;\n]+;|\/\/[^\n]*|\*[^\n]*|#[^\n]*)/gm, blank);
+// Lines that use a name, also when the file is handed on by an index file.
+function callers(f, name) {
+    const from = new Set(real(f));
+    for (const x of from) if (passes.get(x)?.has(f)) for (const u of real(x)) from.add(u);
+    const re = new RegExp(`(?<![\\w$])${name}(?![\\w$])`);
+    return [...from].flatMap((x) => body(x).split("\n").flatMap((l, i) => (re.test(l) ? [`${x}:${i + 1}`] : [])));
+}
+
+const args = process.argv.slice(2);
+if (args[0] === "path" && args.length === 3) {
+    const which = (a) => {
+        const by = [(f) => f === a || f.endsWith(`/${a}`), (f) => names.get(f)?.some(([n]) => n === a), (f) => text.has(f) && path.basename(f).split(".")[0] === a];
+        return by.map((is) => files.filter(is)).find((l) => l.length) ?? [];
+    };
+    const walk = (from, ends) => { const via = new Map([[from, null]]); for (const [x] of via) { if (ends.includes(x)) { const way = []; for (let y = x; y; y = via.get(y)) way.unshift(y); return way; } for (const u of uses.get(x)) if (!via.has(u)) via.set(u, x); } return []; };
+    const [from, to] = args.slice(1).map(which), missing = !from.length ? args[1] : !to.length ? args[2] : undefined;
+    if (missing) { console.log(`no file or function called ${missing}`); process.exit(0); }
+    const ways = [...from.map((f) => walk(f, to)), ...to.map((f) => walk(f, from))].filter((w) => w.length).sort((a, b) => a.length - b.length);
+    console.log(ways.length ? ways[0].join("\n  uses ") : `${few(from)} and ${few(to)} do not reach each other through imports`);
+    process.exit(0);
+}
+if (args[0] === "--apart" && args.length === 2) { // changes on stdin as Git writes them: status, name, each with a NUL behind it
+    const inside = path.relative(process.cwd(), path.resolve(args[1])), folder = inside && `${inside}/`, changes = [...fs.readFileSync(0, "utf8").matchAll(/([A-Z])\0([^\0]+)\0/g)];
+    // Test runners load their settings, the setup files named there and mocks by themselves, without an import in the folder.
+    const settings = files.filter((f) => /(^|\/)((vite|vitest|jest|babel)[^/]*\.(config|workspace)\.\w+|bunfig\.toml)$/.test(f) && (path.dirname(f) === "." || folder.startsWith(`${path.dirname(f)}/`)));
+    const told = packages.map((p) => JSON.stringify(p.jest ?? "")).join() + settings.map(open).join("\n");
+    const named = (f) => told.includes(`/${f}`.split("/").slice(-2).join("/").replace(/\.\w+$/, ""));
+    const missed = (f) => (JS.test(f) ? imports(f) : []).filter((spec) => !find(spec, f));
+    const reach = (start) => {
+        const seen = new Set(start);
+        for (const f of seen) {
+            for (const u of uses.get(f)) seen.add(u);
+            for (const home of missed(f).map((spec) => local.get(packageOf(spec)))) if (home) for (const u of files) if (u.startsWith(`${home}/`)) seen.add(u); // some file of that package
+        }
+        return seen;
+    };
+    const start = files.filter((f) => f.startsWith(folder) || (JS.test(f) && (/(^|\/)__mocks__\//.test(f) || named(f)))), code = reach(start), used = reach([...code, ...settings]);
+    // Only imports in JavaScript are certain, and only when each of them leads to a file, to one that Git ignores, or to a package from outside.
+    const { isBuiltin } = process.getBuiltinModule("node:module");
+    const outside = new Set(packages.flatMap((p) => ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((k) => Object.keys(p[k] ?? {}))));
+    const known = (spec, f) => isBuiltin(spec) || local.has(packageOf(spec)) || outside.has(packageOf(spec)) || places(spec, f).some((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile())
+        || (/^(@[\w.-]+\/)?\w[\w.-]*(:|\/|$)/.test(spec) && !told.includes(spec.split("/")[0]) && !alias.some(([k]) => k && spec.startsWith(k))); // a package that nobody listed, and no short name of this project
+    const lost = [...code].filter((f) => JS.test(f)).flatMap((f) => [...missed(f).filter((spec) => !known(spec, f)).map((spec) => `"${spec}"`), ...computed(f)].map((what) => `${what} in ${f}`));
+    const near = changes.filter(([, status, f]) => status === "D" || used.has(f) || !JS.test(f) || !text.has(f) || /(^|[/.])(config|setup)\.\w+$/.test(f)).map(([, , f]) => f);
+    const why = !changes.length ? "" : !files.some((f) => f.startsWith(folder)) ? `Files changed elsewhere, and nothing is known about ${args[1]}.` : near.length ? `${folder} uses, or may use, what changed elsewhere: ${few(near)}` : lost.length ? `Nobody can tell whether ${folder} uses what changed elsewhere. Imports it cannot follow: ${few(lost)}` : "";
+    console.log(why || `apart ${JSON.stringify(changes.map(([, , f]) => f).slice(0, 20))}`);
+    process.exit(why ? 1 : 0);
+}
+if (args[0] === "unused" && args.length === 1) {
+    const show = (title, list) => { if (list.length) console.log(`${title}\n${list.slice(0, 30).map((l) => `  ${l}`).join("\n")}${list.length > 30 ? `\n  and ${list.length - 30} more` : ""}\n`); };
+    const plain = files.filter((f) => !text.has(f) && /\.(json|ya?ml|toml|html?|md|css|sh|sql|graphql|prisma|[cm]?js)$/.test(f) && !/lock/.test(f) && fs.statSync(f).size < 500000);
+    const dead = [], inner = [];
+    for (const [f, own] of names) if (!TEST.test(f) && !OTHER.test(f) && real(f).length) for (const [n, line] of own) {
+        const users = [...text.keys(), ...plain].filter((x) => x !== f && inWords(x).has(n) && !(passes.get(x)?.has(f)));
+        if (users.some((x) => !TEST.test(x))) continue;
+        const again = (text.get(f).match(new RegExp(`(?<![\\w$])${n}(?![\\w$])`, "g")) ?? []).length > 1;
+        (again ? inner : dead).push(`${n}  ${f}:${line}${users.length ? "  (only tests use it)" : ""}`);
+    }
+    show("defined, but nothing uses it", dead);
+    show("used only inside its own file, so it need not be public", inner);
+    show("files nobody imports (entry points, pages, scripts, or dead)", [...text.keys()].filter((f) => !TEST.test(f) && !usedBy.get(f).size && !/\.(config|setup|d)\.|(^|\/)\./.test(f)));
+    for (const f of files.filter((f) => /(^|\/)package\.json$/.test(f))) try {
+        const p = JSON.parse(open(f)), home = path.dirname(f), near = [...text.keys(), ...plain].filter((x) => home === "." || x.startsWith(`${home}/`));
+        const seen = near.filter((x) => x !== f).map((x) => text.get(x) ?? open(x)).join("\n") + JSON.stringify(p.scripts ?? {});
+        show(`packages in ${f} that no file mentions`, Object.keys(p.dependencies ?? {}).filter((d) => !seen.includes(d) && !/^(react-dom|typescript|@types\/)/.test(d)));
+    } catch {}
+    const at = new Map(), twice = [];
+    for (const [f, s] of text) if (!TEST.test(f)) {
+        const l = s.split("\n").map((x, i) => [x.trim(), i + 1]).filter(([x]) => x.length > 3 && !/^(import|from|export \{|use |package |\/\/|\*|#|"[^"]*"$)/.test(x));
+        for (let i = 0; i + 6 <= l.length; i++) {
+            const key = l.slice(i, i + 6).map(([x]) => x).join("\n"), old = at.get(key);
+            if (!old) at.set(key, [f, l[i][1]]);
+            else if (old[0] !== f || l[i][1] - old[1] > 6) { twice.push(`${old[0]}:${old[1]} and ${f}:${l[i][1]}`); i += 5; }
+        }
+    }
+    show("the same six lines or more in two places", twice);
+    console.log("Check each one before deleting: names built from text, frameworks and other projects are not visible here.");
+    process.exit(0);
+}
+
+const words = [...new Set(args.join(" ").toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter((w) => w.length > 1))];
+if (!words.length) {
+    const dirs = new Map();
+    for (const f of text.keys()) { const d = f.split("/").slice(0, -1).slice(0, 2).join("/") || "."; dirs.set(d, (dirs.get(d) ?? 0) + 1); }
+    const top = [...usedBy].filter(([f]) => text.has(f)).sort((a, b) => b[1].size - a[1].size).slice(0, 12).filter(([, u]) => u.size);
+    console.log(`${text.size} code files, ${[...text.keys()].filter((f) => TEST.test(f)).length} of them tests`);
+    console.log("\nfolders\n" + [...dirs].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([d, n]) => `  ${d} (${n})`).join("\n"));
+    console.log("\nmost used\n" + top.map(([f, u]) => `  ${f}, used by ${u.size}`).join("\n"));
+    process.exit(0);
+}
+
+let lessons = [];
+try { lessons = fs.readFileSync(".agentforge/lessons.md", "utf8").split("\n").filter((l) => /^- \[/.test(l) && words.some((w) => l.toLowerCase().includes(w))); } catch {}
+if (lessons.length) console.log("past lessons\n" + lessons.join("\n") + "\n");
+
+// "handlers" also finds handler, "caching" finds cache. Words that are everywhere count less than rare ones.
+const stem = (w) => (w.length > 4 ? w.replace(/(ies|ing|ers?|ed|es|s|e|y)$/, "") : w), low = new Map([...text].map(([f, s]) => [f, s.toLowerCase()]));
+const has = (f, w) => f.toLowerCase().includes(w) || (low.get(f)?.includes(w) ?? false);
+const looked = words.map((w) => { const s = stem(w).length > 2 ? stem(w) : w, n = files.filter((f) => has(f, s)).length; return [w, s, Math.log(1 + files.length / (n || 1))]; });
+const score = (f) => looked.reduce((sum, [w, s, weight]) => {
+    const base = path.basename(f).toLowerCase().split(".")[0], own = (names.get(f) ?? []).map(([n]) => n.toLowerCase());
+    return sum + weight * ((base === w || stem(base) === s ? 10 : base.includes(s) ? 5 : f.toLowerCase().includes(s) ? 2 : 0) + (own.includes(w) ? 9 : own.some((n) => n.includes(s)) ? 4 : 0) + (low.get(f)?.includes(s) ? 1 : 0));
+}, words.length > 1 && path.basename(f).toLowerCase().split(".")[0].replace(/[-_]/g, "") === words.join("") ? 60 : 0);
+const ranked = files.filter((f) => !TEST.test(f)).map((f) => [f, score(f)]).filter(([, s]) => s).sort((a, b) => b[1] - a[1] || usedBy.get(b[0]).size - usedBy.get(a[0]).size);
+const best = ranked.filter(([, s]) => s >= ranked[0][1] / 3).slice(0, 5).map(([f]) => f);
+if (!best.length) {
+    const known = [...names].filter(([f]) => !TEST.test(f)).sort((a, b) => usedBy.get(b[0]).size - usedBy.get(a[0]).size).flatMap(([, own]) => own.map(([n]) => n));
+    console.log(`nothing matches: ${words.join(" ")}\nTry one of the names used here: ${few(new Set(known), 40)}`);
+    process.exit(0);
+}
+for (const f of best) {
+    const own = names.get(f) ?? [], hit = own.filter(([n]) => looked.some(([, s]) => n.toLowerCase().includes(s)));
+    console.log(f);
+    if (own.length) console.log(`  exports  ${few(own.map(([n, l]) => `${n}:${l}`), 12)}`);
+    for (const [n] of (hit.length ? hit : f === best[0] ? own : []).slice(0, 5)) { const c = callers(f, n); if (c.length) console.log(`  callers  ${n}: ${few(c)}`); }
+    if (uses.get(f).size) console.log(`  uses     ${few(uses.get(f))}`);
+    console.log(`  used by  ${few(real(f))}`);
+    const ends = [...upward(f)].filter((x) => x !== f && !TEST.test(x) && !real(x).length && !usedBy.get(f).has(x));
+    if (ends.length) console.log(`  shows up in  ${few(ends, 6)}`);
+    console.log(`  tests    ${few(testsOf(f))}`);
+}
+if (ranked.length > best.length) console.log(`(${ranked.length - best.length} weaker matches not shown)`);
+let room = 150; // lines of code to print, so small files need no second read
+const close = [best[0], ...testsOf(best[0]).filter((t) => path.basename(t).startsWith(path.basename(best[0]).split(".")[0])), ...uses.get(best[0]), ...best.slice(1)];
+for (const f of new Set(close)) {
+    const s = (text.get(f) ?? (/\.(json|ya?ml|toml|css)$/.test(f) ? open(f) : "")).trimEnd().split("\n");
+    if (s.length > room || s.length < 2 && !s[0]) continue;
+    room -= s.length;
+    console.log(`\n=== ${f}\n${s.map((l, i) => `${i + 1}\t${l}`).join("\n")}`);
+}

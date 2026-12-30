@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react';
-import { Pencil, QrCode, TextQuote, Timer, TimerOff } from 'lucide-react';
+import { Link, Pencil, QrCode, TextQuote, Timer, TimerOff } from 'lucide-react';
 import type { ClipFlags, ClipView } from '@clipply/sync-engine';
 import { TEXT_KINDS } from '@clipply/sync-engine/flags';
 
@@ -7,6 +7,7 @@ import { useClipply } from './client';
 import { MenuSheet, Sheet, type SheetItem } from './menuSheet';
 import { ClipQr } from './qrCode';
 import { RenameForm } from './rename';
+import { SecretLink } from './shareLink';
 
 const MINUTE = 60_000;
 const EXPIRY: ReadonlyArray<[label: string, ms: number]> = [
@@ -19,7 +20,7 @@ const EXPIRY: ReadonlyArray<[label: string, ms: number]> = [
  */
 export function useClipMenu({ id, meta, preview }: Pick<ClipView, 'id' | 'meta' | 'preview'>, extra: readonly SheetItem[] = [], onChanged?: (flags: ClipFlags) => void): { open: () => void; isOpen: boolean; element: ReactNode } {
   const client = useClipply();
-  const [mode, setMode] = useState<'menu' | 'name' | 'expiry' | 'qr' | null>(null);
+  const [mode, setMode] = useState<'menu' | 'name' | 'expiry' | 'qr' | 'share' | null>(null);
   const close = useCallback(() => setMode(null), []);
   const set = (flags: ClipFlags): void => {
     onChanged?.(flags);
@@ -42,7 +43,12 @@ export function useClipMenu({ id, meta, preview }: Pick<ClipView, 'id' | 'meta' 
             : []),
           // A snippet is there to stay.
           ...(meta.snippet ? [] : [{ label: expires ? 'Change when it deletes itself' : 'Delete itself after…', icon: Timer, run: () => setMode('expiry') }]),
-          ...(TEXT_KINDS.has(meta.kind) ? [{ label: 'Show as QR code', icon: QrCode, run: () => setMode('qr') }] : []),
+          ...(TEXT_KINDS.has(meta.kind)
+            ? [
+                { label: 'Show as QR code', icon: QrCode, run: () => setMode('qr') },
+                { label: 'Share as secret link', icon: Link, run: () => setMode('share') },
+              ]
+            : []),
         ]}
       />
     ) : mode === 'expiry' ? (
@@ -59,6 +65,13 @@ export function useClipMenu({ id, meta, preview }: Pick<ClipView, 'id' | 'meta' 
         <div className="space-y-3 p-2">
           <p className="truncate text-sm font-medium">{title}</p>
           <ClipQr id={id} kind={meta.kind} />
+        </div>
+      </Sheet>
+    ) : mode === 'share' ? (
+      <Sheet role="dialog" label="Secret link" onClose={close}>
+        <div className="space-y-3 p-2">
+          <p className="truncate text-sm font-medium">{title}</p>
+          <SecretLink id={id} />
         </div>
       </Sheet>
     ) : mode === 'name' ? (

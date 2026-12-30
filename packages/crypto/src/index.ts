@@ -6,3 +6,4 @@ export * from './item';
 export * from './device';
 export * from './recovery';
 export * from './backup';
+export * from './share';

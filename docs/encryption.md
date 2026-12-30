@@ -113,4 +113,17 @@ Not protected against (known limitations):
 - **Rollback/withholding**: the server can withhold changes or replay an old item revision.
 - **Revoked device colluding with the server, against a device that has not yet refreshed**: until a device has processed the rotation, the revoked device's key is still in its roster, so a forged keyring signed by the revoked device would pass its checks. Devices refresh on every sync, which keeps the window small for devices in use; for a device that was away it lasts until it catches up (replaying history does not widen it: the same stale roster would accept a forged latest envelope today). Closing it fully needs revocations that every member countersigns.
 - Android keeps keys in WebView memory while the app is open.
+- **A server that changes the secret link page** (§9): the page that decrypts comes from the server, so whoever runs it could serve one that also sends the key away. This reaches texts shared by link only, never the vault.
 - **A malicious authorized device** can revoke others or replace the recovery key. Devices accept such changes because the device is in their roster; the UI shows the device list but does not yet alert on a recovery-key change.
+
+## 9. Secret share links
+
+A link shows one text clip, once, to someone without Clipply. It uses nothing from the vault: a fresh 256-bit key per link, dropped after the link is made.
+
+- **Encryption:** AES-256-GCM through WebCrypto, because the reader's browser has it built in (libsodium's XChaCha20 it does not). `box = nonce(12) || ciphertext || tag`, plaintext padded like item fields (§4), AAD `clipply/v1/share`. Rich text is sent as plain text. At most 256 KB.
+- **Link:** `https://<server>/v1/share#<id>.<key>`, both parts base64url. Browsers do not send what follows the `#`, so neither part is in a request log. `id` is 128 random bits; the server stores its SHA-256 and not who made the link.
+- **Reading:** `GET /v1/share` is the same page for every link and uses nothing up, so previews in chat apps are harmless. "Show text" sends the id (`POST /v1/share/open`); the server returns and deletes the ciphertext in one step, so of several readers only one gets it. A link that was cut off is recognized before anything is sent.
+- **Lifetime:** 24 hours, checked on every open; a TTL index then deletes the row. Database backups made by the host may keep the ciphertext longer, without the key.
+- **Limits of the design:** whoever has the link first can read the text. If the connection breaks while the text is on its way, it is gone and has to be shared again.
+
+Code: `packages/crypto/src/share.ts` (seal), `apps/server/src/modules/share/` (store, page that opens it).

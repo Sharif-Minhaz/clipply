@@ -1,0 +1,60 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(.agentforge/verify *)",
+      "Bash(.agentforge/map *)",
+      "Bash(.agentforge/map)",
+      "Bash(.agentforge/trace --facts)",
+      "Bash(./.agentforge/verify *)",
+      "Bash(./.agentforge/map *)",
+      "Bash(./.agentforge/map)",
+      "Bash(./.agentforge/trace --facts)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(.env.local)",
+      "Read(.env.*.local)",
+      "Read(.env.development)",
+      "Read(.env.production)",
+      "Read(.env.staging)",
+      "Read(.env.test)",
+      "Bash(pkill *)",
+      "Bash(killall *)",
+      "Edit(.agentforge/verify)",
+      "Edit(.agentforge/verify.conf)",
+      "Edit(.agentforge/changed)",
+      "Edit(.agentforge/map)",
+      "Edit(.agentforge/trace)",
+      "Read(.env.release)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "credentials": {
+      "files": [
+        {
+          "path": "./.env",
+          "mode": "deny"
+        },
+        {
+          "path": "./**/.env",
+          "mode": "deny"
+        },
+        {
+          "path": "./**/.env.local",
+          "mode": "deny"
+        },
+        {
+          "path": "./**/.env.*.local",
+          "mode": "deny"
+        },
+        {
+          "path": "./.env.release",
+          "mode": "deny"
+        }
+      ]
+    }
+  }
+}

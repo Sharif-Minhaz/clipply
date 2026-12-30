@@ -387,6 +387,7 @@ export async function boot(): Promise<Runtime> {
       lastSelfWrite = texts[0]!;
       return `1 of ${texts.length} copied. Paste it, then tap Next in the notification.`;
     },
+    shareClip: (id) => account.shareClip(id),
     // Android shares the image by content URI with its own type, so every format pastes as itself.
     copyImageTypes: IMAGE_FORMATS.map((f) => f.mime),
     copyImage: (data, mime) => ClipplyNative.writeClipboardImage({ data: bytesToB64(data), mime }),

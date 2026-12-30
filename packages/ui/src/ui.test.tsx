@@ -55,6 +55,7 @@ class FakeLibrary {
       },
       copy,
       copyText: vi.fn(async () => {}),
+      shareClip: async () => ({ url: 'https://clipply.example.com/v1/share#id.key', expiresAt: 0 }),
       pasteInOrder: vi.fn(async (ids: readonly string[]) => `1 of ${ids.length} copied.`),
       copyImageTypes: ['image/png'],
       copyImage: vi.fn(async () => {}),
@@ -232,6 +233,32 @@ describe('QR code of a clip', () => {
     body = 'অ'.repeat(400);
     await open();
     expect(await screen.findByText(/too long for a QR code/)).toBeTruthy();
+  });
+});
+
+describe('secret link of a clip', () => {
+  const open = async (user: ReturnType<typeof userEvent.setup>, over: Partial<ClipplyClient>) => {
+    render(<ClipplyProvider client={{ ...lib.client(), ...over }}><Screen /></ClipplyProvider>);
+    await user.click(within((await screen.findByText('grocery list')).closest('article')!).getByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Share as secret link' }));
+    return within(screen.getByRole('dialog', { name: 'Secret link' }));
+  };
+
+  it('shows the link, and copies it only when asked', async () => {
+    const user = userEvent.setup();
+    const copyText = vi.fn(async () => {});
+    const dialog = await open(user, { copyText });
+    expect((await dialog.findByLabelText<HTMLInputElement>('Secret link')).value).toBe('https://clipply.example.com/v1/share#id.key');
+    expect(copyText).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: 'Copy link' }));
+    expect(copyText).toHaveBeenCalledExactlyOnceWith('https://clipply.example.com/v1/share#id.key');
+    expect(await dialog.findByRole('button', { name: 'Copied' })).toBeTruthy();
+  });
+
+  it('says in plain words why there is no link', async () => {
+    const dialog = await open(userEvent.setup(), { shareClip: async () => { throw new Error('POST /v1/share → 429: share_limit'); } });
+    expect((await dialog.findByRole('alert')).textContent).toMatch(/50 secret links today/);
+    expect(dialog.queryByRole('button', { name: 'Copy link' })).toBeNull();
   });
 });
 

@@ -1,0 +1,63 @@
+{
+  "written": {
+    ".agentforge/verify": "a40b22a4cd17bfa5",
+    ".agentforge/changed": "904970bc8282a627",
+    ".agentforge/map": "2908539f0083d8be",
+    ".agentforge/principles.md": "556529208c3f124f",
+    ".agentforge/break-it.md": "7e094d94df394c99",
+    ".agentforge/attack.md": "2a782e91dbbef87e",
+    ".agentforge/design.md": "f66ad689470580e3",
+    ".agentforge/slim.md": "961f6300aa41a508",
+    ".agentforge/team.md": "f19703f2b819603b",
+    ".agentforge/worth.md": "4fc21f1cef7f4cef",
+    ".agentforge/commits.md": "134a56664332eac9",
+    ".agentforge/trace": "ca8a8cdef5462f08",
+    ".agentforge/NOTICE": "8aa08b7bcc3fafb5",
+    "AGENTS.md": "36e7320e27161661",
+    "CLAUDE.md": "3e9ad20676675d9d"
+  },
+  "agents": [
+    "claude"
+  ],
+  "preExisting": false,
+  "rules": {
+    "allow": [
+      "Bash(.agentforge/verify *)",
+      "Bash(.agentforge/map *)",
+      "Bash(.agentforge/map)",
+      "Bash(.agentforge/trace --facts)",
+      "Bash(./.agentforge/verify *)",
+      "Bash(./.agentforge/map *)",
+      "Bash(./.agentforge/map)",
+      "Bash(./.agentforge/trace --facts)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(.env.local)",
+      "Read(.env.*.local)",
+      "Read(.env.development)",
+      "Read(.env.production)",
+      "Read(.env.staging)",
+      "Read(.env.test)",
+      "Bash(pkill *)",
+      "Bash(killall *)",
+      "Edit(.agentforge/verify)",
+      "Edit(.agentforge/verify.conf)",
+      "Edit(.agentforge/changed)",
+      "Edit(.agentforge/map)",
+      "Edit(.agentforge/trace)",
+      "Read(.env.release)"
+    ]
+  },
+  "secrets": [
+    "./.env",
+    "./**/.env",
+    "./**/.env.local",
+    "./**/.env.*.local",
+    "./.env.release"
+  ],
+  "sandbox": true,
+  "editors": [
+    "vscode"
+  ]
+}
