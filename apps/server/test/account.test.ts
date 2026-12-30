@@ -11,11 +11,12 @@ const fakeKeysFor = () => {
 import { kvRepo, migrate } from '@clipply/database';
 import { openTestDb } from '@clipply/database/testing';
 import { createLogger } from '@clipply/logger';
-import { ACCOUNT_DATA_AT_RISK } from '@clipply/shared-schemas';
+import { ACCOUNT_DATA_AT_RISK, MAX_SHARE_BYTES } from '@clipply/shared-schemas';
 import { AccountController, ClipLibrary, type AccountDeps, type StoredSession } from '@clipply/sync-engine';
 
 import { signParams } from '../src/modules/storage/cloudinary';
 import { credentialsFor, startHarness, type Harness } from './helpers';
+import { openSharePage } from './sharePage';
 
 let h: Harness;
 let server: Server;
@@ -89,6 +90,36 @@ describe('AccountController (shared by desktop and Android)', () => {
     expect(phone.account.getStatus()).toMatchObject({ signedIn: true, sync: { state: 'idle', pending: 0 } });
     // The platform stores what it renews; the controller does not write over it.
     expect(phone.session()).toEqual(signedIn);
+  });
+
+  it('shares a text clip as a link that works in a browser, with formatting dropped, and refuses everything else', async () => {
+    const pc = await app('lena', 'PC');
+    const { id: early } = (await pc.library.capture({ type: 'text', text: 'before signing in' }))!;
+    await expect(pc.account.shareClip(early)).rejects.toThrow('Sign in first');
+    await pc.signIn();
+
+    const { id } = (await pc.library.capture({ type: 'html', html: '<b>আমার</b> ☕ &amp; tea' }))!;
+    const { url, expiresAt } = await pc.account.shareClip(id);
+    expect(url).toMatch(new RegExp(`^${baseUrl}/v1/share#[\\w-]{22}\\.[\\w-]{43}$`));
+    expect(expiresAt).toBe(h.clock.now + 86_400_000);
+    const page = await openSharePage(url);
+    await page.click('open');
+    expect(page.text()).toBe('আমার ☕ & tea');
+
+    const { id: image } = (await pc.library.capture({ type: 'image', mime: 'image/png', data: Uint8Array.of(1, 2, 3) }))!;
+    const { id: file } = (await pc.library.capture({ type: 'file', mime: 'text/plain', name: 'a.txt', data: Uint8Array.of(65) }))!;
+    const { id: long } = (await pc.library.capture({ type: 'text', text: 'x'.repeat(MAX_SHARE_BYTES + 1) }))!;
+    const { id: longest } = (await pc.library.capture({ type: 'text', text: 'x'.repeat(MAX_SHARE_BYTES) }))!;
+    for (const other of [image, file]) await expect(pc.account.shareClip(other)).rejects.toThrow('only text');
+    await expect(pc.account.shareClip(long)).rejects.toThrow('The limit is 256 KB');
+    await expect(pc.account.shareClip(longest)).resolves.toBeTruthy();
+    // Only the two links that were made; one is used up.
+    expect(await h.store.c.shares.countDocuments()).toBe(1);
+
+    // A server from before this feature.
+    const old = pc.relaunch({ fetch: async (input, init) => (String(input).endsWith('/v1/share') ? new Response('{"error":"not_found"}', { status: 404 }) : fetch(input, init)) });
+    await old.init();
+    await expect(old.shareClip(longest)).rejects.toThrow('too old for secret links');
   });
 
   it('runs the whole user journey: sign in, vault, approve a second device, sync, revoke', async () => {

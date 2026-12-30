@@ -1,6 +1,6 @@
 {
   "written": {
-    ".agentforge/verify": "783c091f583efaf2",
+    ".agentforge/verify": "a40b22a4cd17bfa5",
     ".agentforge/changed": "904970bc8282a627",
     ".agentforge/map": "2908539f0083d8be",
     ".agentforge/principles.md": "556529208c3f124f",
@@ -56,5 +56,8 @@
     "./**/.env.*.local",
     "./.env.release"
   ],
-  "sandbox": true
+  "sandbox": true,
+  "editors": [
+    "vscode"
+  ]
 }

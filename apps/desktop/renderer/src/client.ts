@@ -12,6 +12,7 @@ export const desktopClient: ClipplyClient = {
   copy: (id) => window.clipply.copy(id),
   copyText: (text) => window.clipply.copyText(text),
   pasteInOrder: (ids) => window.clipply.pasteInOrder(ids),
+  shareClip: (id) => window.clipply.shareClip(id),
   // Linux apps paste images as PNG; JPG and WebP are offered by Save as.
   copyImageTypes: ['image/png'],
   copyImage: (data) => window.clipply.copyImage(data),

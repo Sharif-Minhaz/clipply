@@ -33,7 +33,7 @@ export interface Harness {
 /** Real MongoDB (in-memory replica set, so transactions work) behind the real Express app. */
 export async function startHarness(overrides: Partial<Config> = {}): Promise<Harness> {
   await initCrypto();
-  const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+  const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger', args: ['--nounixsocket'] } });
   const client = new MongoClient(replSet.getUri());
   await client.connect();
   const store = createStore(client, client.db(`t${randomUUID().slice(0, 8)}`));

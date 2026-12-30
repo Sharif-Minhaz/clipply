@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import {
   AccountInfo, AuthResponse, Device, DeviceList, JoinCodeResponse, DownloadUrlResponse, EnrollmentResponse, EnvelopeHistoryResponse, EnvelopeResponse, PullResponse, PushResponse,
-  RecoverResponse, ServerItem, SyncHead, UploadSignatureResponse, VaultStateResponse,
-  type ClaimDeviceRequest, type ConfirmUploadRequest, type JoinCodeRequest, type JoinSignInRequest, type PasswordSignInRequest, type InitVaultRequest, type PairDeviceRequest, type PublishEnvelopesRequest, type PushRequest,
+  CreateShareResponse, RecoverResponse, ServerItem, SyncHead, UploadSignatureResponse, VaultStateResponse,
+  type ClaimDeviceRequest, type ConfirmUploadRequest, type CreateShareRequest, type JoinCodeRequest, type JoinSignInRequest, type PasswordSignInRequest, type InitVaultRequest, type PairDeviceRequest, type PublishEnvelopesRequest, type PushRequest,
   type RecoverRequest, type RefreshRequest, type UploadSignatureRequest,
 } from '@clipply/shared-schemas';
 
@@ -144,6 +144,7 @@ export function createApiClient(options: ApiClientOptions) {
     downloadUrl: (itemId: string, chunk?: number) =>
       request('GET', `/v1/storage/download-url?itemId=${encodeURIComponent(itemId)}${chunk === undefined ? '' : `&chunk=${chunk}`}`, DownloadUrlResponse),
 
+    createShare: (body: CreateShareRequest) => request('POST', '/v1/share', CreateShareResponse, body),
   };
 }
 

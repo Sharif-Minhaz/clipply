@@ -14,11 +14,12 @@ version is in the [README](../README.md#privacy).
 |---|---|---|
 | Clip content, images, files, thumbnails | No | Per-item key, XChaCha20-Poly1305; blobs go to the server's disk or Cloudinary as opaque private files |
 | Type, title, favorite, pinned, text recognized in images, source device, timestamps | No | Inside the encrypted `meta` field; filtering and search run locally |
+| Text behind a secret link | No | AES-256-GCM; the key is only in the part of the link after the `#`. Deleted when opened, or after 24 hours |
 | Vault keys, device private keys, recovery key | Never sent | Only public keys and sealed keyrings reach the server |
 | Exact content length | No | Padded to size buckets (256 B / 4 KiB / 64 KiB steps) |
 | Account name, device names, platform, app version, last-seen time | Yes | Needed for the account and the Devices screen before unlock |
-| Item count, padded sizes, sync timing | Yes | Unavoidable for any sync service |
-| IP address | Yes | Seen by your host; the API keeps it only in a sign-in rate-limit counter, deleted within ~2 minutes |
+| Item count, padded sizes, sync timing, number of secret links made per day | Yes | Unavoidable for any sync service |
+| IP address | Yes | Seen by your host; the API keeps it only in rate-limit counters (sign-in, opening a secret link), deleted within ~2 minutes |
 
 The server orders, stores and authorizes. It never holds a key that could decrypt your data.
 
@@ -54,7 +55,7 @@ Both apps run the same TypeScript core (`packages/sync-engine`, `crypto`, `datab
 
 ## Encryption
 
-All cryptography is [libsodium](https://doc.libsodium.org/); no custom ciphers. Code: [packages/crypto](../packages/crypto/src). Full specification and threat model: [docs/encryption.md](encryption.md).
+All cryptography is [libsodium](https://doc.libsodium.org/), except WebCrypto for backup passphrases (PBKDF2) and secret links (AES-256-GCM, which the reader's browser has built in); no custom ciphers. Code: [packages/crypto](../packages/crypto/src). Full specification and threat model: [docs/encryption.md](encryption.md).
 
 - **Content and key wrapping:** XChaCha20-Poly1305 (256-bit key, random 192-bit nonce).
 - **Keyring delivery to a device:** X25519 sealed boxes. **Signatures** on keyrings and recovery proofs: Ed25519.
@@ -88,7 +89,8 @@ Screenshots of the developer's own MongoDB Atlas database and Cloudinary account
   ![MongoDB Atlas encrypted_objects collection: itemId, size and upload status per Cloudinary blob](screenshots/mongodb-encrypted-objects.png)
 - **`sessions`:** refresh tokens stored only as SHA-256 hashes; `previousHash` detects replay of a rotated token. The old token still renews for 5 minutes, so a device that lost the answer on a bad connection is not signed out; the token replaced that way is kept in `replacedHashes`, and presenting it revokes the session.
   ![MongoDB Atlas sessions collection: SHA-256 token hashes, previous hash, revoked flag, expiry](screenshots/mongodb-sessions.png)
-- **`sync_events`:** push results keyed by `opId` so retries are idempotent; deleted after 7 days. (`rate_limits` is the only other collection.)
+- **`sync_events`:** push results keyed by `opId` so retries are idempotent; deleted after 7 days.
+- **`shares`:** ciphertext behind secret links, under the SHA-256 of the link's id, with its end time; nothing says who made it. (`join_codes` and `rate_limits` are the only other collections.)
   ![MongoDB Atlas sync_events collection: op ids with their push result, expiring after 7 days](screenshots/mongodb-sync-events.png)
 - **Cloudinary folders:** `clipply/<userId>/<itemId>/`, no thumbnails because nothing is decodable.
   ![Cloudinary media library: folders named by random ids, no image thumbnails](screenshots/cloudinary-folders.png)
@@ -142,6 +144,7 @@ On start, then at most once a day on focus, each app sends one anonymous `GET ht
 - The server can withhold changes or replay an older item version; it cannot read or forge content.
 - A removed device colluding with the server could briefly target a device that has not synced since the removal.
 - A pairing QR code seen by someone else is as sensitive as the 12-digit code; it expires after 10 minutes and is single-use.
+- Whoever has a secret link first can read its text, and whoever runs the server could change the page that decrypts it. It cannot be taken back once sent; it ends after 24 hours.
 - Backups (export/import) use PBKDF2-SHA256 with 600,000 iterations; a weak passphrase is the weak point. Files over 10 MB are not included.
 - Files over 10 MB need a server of at least this version and reach other devices only on this app version or newer; older apps list them but cannot open them.
 - Android: no push notifications; new items appear when you open the app. Text, images and files up to 10 MB captured while the app is closed upload in the background; larger files and very large photos (over 24 megapixels) upload when you open it.

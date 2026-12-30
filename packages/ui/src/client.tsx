@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
-import type { ClipKind, OcrLanguage } from '@clipply/shared-schemas';
+import type { ClipKind, OcrLanguage, ShareLink } from '@clipply/shared-schemas';
 import type { ClipFlags, ClipPage, ClipView, LinkPreview, ListFilter, ManualInput, StorageStats } from '@clipply/sync-engine';
 
 import type { ImageType } from './imageTools';
@@ -32,6 +32,8 @@ export interface ClipplyClient {
    * sentence for the person: how to get the next one here.
    */
   pasteInOrder(ids: readonly string[]): Promise<string>;
+  /** Encrypts a text clip and makes a link that shows it once, within 24 hours, to anyone who has the link. */
+  shareClip(id: string): Promise<ShareLink>;
   /** The image types `copyImage` takes: those other apps can paste from this platform's clipboard. */
   readonly copyImageTypes: readonly ImageType[];
   /** Writes an image the UI made (edited or converted) to the OS clipboard; it is not captured again. */

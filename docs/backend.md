@@ -28,6 +28,9 @@ Status: **Phase 3 implemented** (`apps/server`). Express 5 + MongoDB driver 7 + 
 | `POST /storage/upload-signature` | authorized device | Signed Cloudinary upload params for a private raw asset (≤ 10 MB; larger files are uploaded in chunks, each with its own signature) |
 | `POST /storage/confirm` | authorized device | Verifies Cloudinary's response signature, marks the object uploaded |
 | `GET /storage/download-url?itemId` | authorized device | 10-minute signed private download URL, owner-checked |
+| `POST /share` | authorized device | Stores the ciphertext of a secret link → `{ id, expiresAt }`; 50 per account per day (`429 share_limit`) |
+| `GET /share` | — | The page that opens a secret link; the same for every link |
+| `POST /share/open` | rate-limited per IP | `{ id }` → `{ box }`, once; `404 share_gone` when used, expired or unknown |
 | `GET /internal/gc` | `Bearer $CRON_SECRET` | Daily cleanup (Vercel cron) |
 
 Device authorization: the account's **first** device is authorized at sign-in; every later device is `pending` and gets 403 `device_not_authorized` on sync/items/storage until enrolled (Phase 4). Device status is re-read on every request, so revocation is immediate; the same step records `lastSeenAt` (at most once per 30 s per device).
@@ -43,6 +46,7 @@ Device authorization: the account's **first** device is authorized at sign-in; e
 | `clipboard_items` | `_id` = `userId:itemId`; `{userId, seq}`; `{deleted, updatedAt}` | latest state + tombstones |
 | `sync_events` | `_id` = `userId:opId`; TTL 7 days | push idempotency |
 | `encrypted_objects` | `_id` = Cloudinary public_id; `{userId,itemId}`; `{status,updatedAt}` | `pending` → `uploaded` → `attached` (an item references it) → `delete_pending` |
+| `shares` | `_id` = SHA-256 of the link's id; TTL `expiresAt` | ciphertext of secret links; deleted when opened |
 | `rate_limits` | TTL `expiresAt` | fixed windows |
 
 `device_key_envelopes` arrives with Phase 4.
@@ -58,7 +62,7 @@ Server-chosen public ids `clipply/<userId>/<itemId>/<random>`, `type=private`, `
 ## Limits
 
 - JSON body 4 MB (Vercel's hard limit is 4.5 MB); push ≤ 50 ops; inline body ≤ ~48 KB ciphertext.
-- Rate limits: auth 30/min per IP; API 600/min per user; storage 120/min per user.
+- Rate limits: auth 30/min per IP; API 600/min per user; storage 120/min per user; secret links 50/day per user, opening them 30/min per IP.
 - Mongo pool `maxPoolSize: 5` per instance (M0 allows ~500 connections).
 
 ## Maintenance (`/internal/gc`, daily)

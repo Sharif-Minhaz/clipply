@@ -96,6 +96,14 @@ export interface JoinCodeDoc {
   createdAt: Date;
 }
 
+/** The text behind a secret link: ciphertext whose key only the link has. Deleted when opened. */
+export interface ShareDoc {
+  /** sha256 of the link's id. */
+  _id: string;
+  box: string;
+  expiresAt: Date;
+}
+
 export interface RateDoc {
   _id: string;
   n: number;
@@ -111,6 +119,7 @@ export interface Collections {
   objects: Collection<ObjectDoc>;
   rateLimits: Collection<RateDoc>;
   joinCodes: Collection<JoinCodeDoc>;
+  shares: Collection<ShareDoc>;
   envelopes: Collection<EnvelopeDoc>;
   envelopeHistory: Collection<EnvelopeHistoryDoc>;
 }
@@ -132,6 +141,7 @@ export function createStore(client: MongoClient, db: Db): Store {
     objects: db.collection('encrypted_objects'),
     rateLimits: db.collection('rate_limits'),
     joinCodes: db.collection('join_codes'),
+    shares: db.collection('shares'),
     envelopes: db.collection('device_key_envelopes'),
     envelopeHistory: db.collection('device_key_envelope_history'),
   };
@@ -160,6 +170,7 @@ export async function ensureIndexes(c: Collections): Promise<void> {
     // Google sign-in is gone; its unique index would refuse a second account without googleSub.
     c.users.dropIndex('googleSub_1').catch(() => undefined),
     c.joinCodes.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    c.shares.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.devices.createIndex({ userId: 1 }),
     // Only docs with a Date `revokedAt` expire, so live devices are never touched.
     c.devices.createIndex({ revokedAt: 1 }, { expireAfterSeconds: REVOKED_DEVICE_TTL_SECONDS }),

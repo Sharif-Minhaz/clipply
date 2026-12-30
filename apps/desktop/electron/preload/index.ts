@@ -18,6 +18,7 @@ const api: DesktopApi = {
   copy: (id) => ipcRenderer.invoke(CH.copy, id),
   copyText: (text) => ipcRenderer.invoke(CH.copyText, text),
   pasteInOrder: (ids) => ipcRenderer.invoke(CH.pasteInOrder, ids),
+  shareClip: (id) => ipcRenderer.invoke(CH.share, id),
   copyImage: (png) => ipcRenderer.invoke(CH.copyImage, png),
   recognizeText: (id, languages) => ipcRenderer.invoke(CH.recognize, id, languages ? [...languages] : undefined),
   recognizeImage: (png, languages) => ipcRenderer.invoke(CH.recognizeImage, png, languages ? [...languages] : undefined),

@@ -41,7 +41,7 @@ describe('start-up checks', () => {
   });
 
   it('refuses a MongoDB without transactions', async () => {
-    const standalone = await MongoMemoryServer.create();
+    const standalone = await MongoMemoryServer.create({ instance: { args: ['--nounixsocket'] } });
     try {
       await expect(openDatabase(standalone.getUri(), 2)).rejects.toThrow(/not a replica set/);
     } finally {

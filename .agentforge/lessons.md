@@ -20,3 +20,5 @@ By the team's evaluator, from what really went wrong here. Not approved yet: own
   there, the line does not work: rewrite it. From `seen 3` on, tell the owner which test or lint rule would end it.
 - At most 10 lines. When full, drop the one with the lowest number, the oldest first.
 
+- [tests] mongod aborts in the agent sandbox with only "fassert() failure", because it cannot write its socket file to /tmp -> start every test mongod with `--nounixsocket`, as apps/server/test/helpers.ts does (2026-12-30) seen 1
+- [tests] a page run in jsdom reports "could not reach the server" although the server is fine, because Node refuses jsdom's own AbortSignal and Uint8Array -> open pages with apps/server/test/sharePage.ts, which hands Node's in (2026-12-30) seen 1

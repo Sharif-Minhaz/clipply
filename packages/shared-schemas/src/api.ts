@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { Device, DeviceKeys, DeviceName, KeyEnvelope, RecoveryEnvelope, RegisterDeviceRequest } from './device';
 import { MAX_BLOB_BYTES } from './item';
-import { Id, Key32, KeyEpoch, Millis, Signature } from './primitives';
+import { B64, Id, Key32, KeyEpoch, Millis, Signature } from './primitives';
 
 // ── server address ──────────────────────────────────────────────────────────────────────────
 
@@ -143,6 +143,35 @@ export type ConfirmUploadRequest = z.infer<typeof ConfirmUploadRequest>;
 
 export const DownloadUrlResponse = z.object({ url: z.url(), expiresAt: Millis });
 export type DownloadUrlResponse = z.infer<typeof DownloadUrlResponse>;
+
+// ── secret share links (docs/encryption.md §9) ──────────────────────────────────────────────
+
+/** Longest text a link carries, as UTF-8 bytes. */
+export const MAX_SHARE_BYTES = 256 * 1024;
+export const SHARE_TTL_MS = 86_400_000;
+
+/** Nonce and tag, and the largest padding step above MAX_SHARE_BYTES (crypto's `pad`), in base64url. */
+const SHARE_BOX_MAX = Math.ceil(((MAX_SHARE_BYTES + 4096 + 28) * 4) / 3);
+
+/** 16 random bytes; all the server needs to hand the ciphertext out, so it is a secret too. */
+export const ShareId = B64.length(22);
+
+export const CreateShareRequest = z.object({ box: B64.min(1).max(SHARE_BOX_MAX) });
+export type CreateShareRequest = z.infer<typeof CreateShareRequest>;
+
+export const CreateShareResponse = z.object({ id: ShareId, expiresAt: Millis });
+export type CreateShareResponse = z.infer<typeof CreateShareResponse>;
+
+/** Answers with the ciphertext once, and deletes it. */
+export const OpenShareRequest = z.object({ id: ShareId });
+export const OpenShareResponse = z.object({ box: B64 });
+export type OpenShareResponse = z.infer<typeof OpenShareResponse>;
+
+/** A made link, as the app hands it to its UI. `url` holds the key: never log or store it. */
+export interface ShareLink {
+  url: string;
+  expiresAt: number;
+}
 
 export const ApiErrorBody = z.object({ error: z.string() });
 

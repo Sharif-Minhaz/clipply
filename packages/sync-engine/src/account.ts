@@ -1,10 +1,10 @@
 import { createApiClient, ApiError, type ApiClient } from '@clipply/api-client';
-import { createKeyring, rosterEntry, toB64, type Keyring } from '@clipply/crypto';
+import { createKeyring, rosterEntry, sealShare, toB64, utf8, type Keyring } from '@clipply/crypto';
 import { kvRepo, outboxRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
 import type { ZodType } from 'zod';
 import {
-  ACCOUNT_DATA_AT_RISK, AccountName, JoinCode, joinCodeFrom, JOIN_CODE_LENGTH, ServerPassword, ServerUrl, type DeviceOs, type DevicePlatform, type Device, type JoinCodeResponse, type SignInInput,
+  ACCOUNT_DATA_AT_RISK, AccountName, JoinCode, joinCodeFrom, JOIN_CODE_LENGTH, MAX_SHARE_BYTES, ServerPassword, ServerUrl, type DeviceOs, type DevicePlatform, type Device, type JoinCodeResponse, type ShareLink, type SignInInput,
 } from '@clipply/shared-schemas';
 
 import type { ClipLibrary } from './library';
@@ -284,6 +284,25 @@ export class AccountController {
   /** A one-time code (15 minutes) for a new device to sign in to this account; it then waits for approval as usual. */
   async joinCode(): Promise<JoinCodeResponse> {
     return this.api.joinCode();
+  }
+
+  /**
+   * A link that shows this text clip once to anyone who has it, within 24 hours (docs/encryption.md §9). The server gets
+   * ciphertext only; the key is after the link's #. Never log or store the link.
+   */
+  async shareClip(id: string): Promise<ShareLink> {
+    const server = this.serverUrl;
+    if (!server || !this.session) throw new Error('Sign in first: secret links go through your Clipply server.');
+    const text = await this.d.library.plainText(id);
+    if (utf8(text).length > MAX_SHARE_BYTES) throw new Error(`This text is too long for a secret link. The limit is ${MAX_SHARE_BYTES / 1024} KB.`);
+    const { key, box } = await sealShare(text);
+    try {
+      const share = await this.api.createShare({ box });
+      return { url: `${new URL('/v1/share', server).href}#${share.id}.${key}`, expiresAt: share.expiresAt };
+    } catch (error) {
+      if (error instanceof ApiError && error.kind === 'not_found') throw new Error('Your Clipply server is too old for secret links. Update it, then try again.');
+      throw error;
+    }
   }
 
   /** The server in use: the person's choice, else this build's default. */
