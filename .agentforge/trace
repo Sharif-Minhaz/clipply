@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+// .agentforge/trace              watch the agents of this project live in your browser: who does what, right now
+// .agentforge/trace list         past sessions        .agentforge/trace <id>   look at one of them
+// .agentforge/trace --save       write the page to .agentforge/cache/trace.html and stop
+// .agentforge/trace --facts      what went wrong in this session, as text (verify prints it by itself after a team job)
+// Run it in your own terminal. It reads the logs Claude Code keeps on this computer, answers only this computer, and sends
+// nothing anywhere. The page shows your prompts. The log format belongs to Claude Code and can change between versions.
+const fs = process.getBuiltinModule("node:fs"), http = process.getBuiltinModule("node:http"), os = process.getBuiltinModule("node:os");
+const { basename, join } = process.getBuiltinModule("node:path");
+const { spawn, spawnSync } = process.getBuiltinModule("node:child_process");
+const root = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout?.replace(/\n$/, "") || process.cwd();
+const home = join(process.env.CLAUDE_CONFIG_DIR ?? join(os.homedir(), ".claude"), "projects", root.replace(/[^A-Za-z0-9]/g, "-"));
+
+const CHECK = /agentforge\/verify\s+(?!report)[\w:]|\b(bun|npm|pnpm|yarn)( run)? test\b|vitest|jest|pytest|\btsc\b|go test|cargo (test|check)|phpunit|artisan test/;
+const WRITES = /^(Edit|Write|MultiEdit|NotebookEdit)$/, HELPER = /^(Agent|Task)$/;
+const plain = (c) => (typeof c === "string" ? c : (c ?? []).map((b) => b.text ?? "").join("\n"));
+
+// One log file. Reads only what was added since the last time.
+const known = new Map();
+function follow(file, name, call) {
+    const a = known.get(file) ?? { name, call, model: "", steps: [], byId: new Map(), usage: new Map(), brief: "", later: [], report: "", from: Infinity, to: 0, at: 0, rest: "", ended: false };
+    known.set(file, a);
+    const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+    if (size <= a.at) return a;
+    const fd = fs.openSync(file, "r"), buf = Buffer.alloc(size - a.at);
+    a.at += fs.readSync(fd, buf, 0, buf.length, a.at); fs.closeSync(fd);
+    const lines = Buffer.concat([a.left ?? Buffer.alloc(0), buf]), cutAt = lines.lastIndexOf(10); // the last line may be half written
+    a.left = lines.subarray(cutAt + 1);
+    for (const line of lines.subarray(0, cutAt + 1).toString("utf8").split("\n")) {
+        let l; try { l = JSON.parse(line); } catch { continue; }
+        const t = Date.parse(l.timestamp), m = l.message;
+        if (!m || !t) continue;
+        a.from = Math.min(a.from, t); a.to = Math.max(a.to, t);
+        if (m.model && m.model !== "<synthetic>") a.model = m.model.replace(/^claude-/, "");
+        if (m.usage && m.id) a.usage.set(m.id, m.usage);
+        if (l.type === "user" && !l.isMeta) {
+            const said = plain(m.content).trim(), own = said.replace(/^(\s*<([a-z][\w-]*)[^>]*>[\s\S]*?<\/\2>)+/i, "").trim(); // without what the editor or a helper added
+            if (!a.brief) a.brief = said; else if (own && !/^(<|\[SYSTEM|\[Request interrupted|This session is being continued)/.test(own)) a.later.push({ at: t, said: own }); // what you said afterwards
+        }
+        a.ended = l.type === "assistant" && /^(end_turn|stop_sequence|max_tokens|refusal)$/.test(m.stop_reason ?? "");
+        for (const b of Array.isArray(m.content) ? m.content : []) {
+            if (b.type === "text" && l.type === "assistant") a.report = b.text;
+            if (b.type === "tool_use") {
+                const i = b.input ?? {}, kind = HELPER.test(b.name) ? "helper" : WRITES.test(b.name) ? "write" : b.name === "Bash" && CHECK.test(i.command ?? "") ? "check" : "look";
+                const s = { id: b.id, kind, name: b.name, what: String(i.command ?? i.file_path ?? i.notebook_path ?? i.description ?? i.pattern ?? i.skill ?? ""), file: i.file_path ?? i.notebook_path, from: t, to: 0 };
+                a.byId.set(b.id, s); a.steps.push(s);
+            }
+            if (b.type === "tool_result" && a.byId.has(b.tool_use_id)) {
+                const s = a.byId.get(b.tool_use_id), said = plain(b.content);
+                s.to = t; s.said = said.slice(-6000); s.bad = b.is_error === true || /^(FAIL |STALE |TIME LIMIT)/m.test(said);
+                if (s.kind === "check") s.result = /^(PASS|FAIL)[^\n]*/m.exec(said)?.[0] ?? (s.bad ? "failed" : "passed");
+            }
+        }
+    }
+    return a;
+}
+const QUIET = 5 * 60000; // no new line for this long: probably closed or waiting for you
+function load(log) {
+    const main = follow(log, "Manager"), dir = join(log.replace(/\.jsonl$/, ""), "subagents"), helpers = [];
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")) : []) {
+        const file = join(dir, f);
+        let meta = {}; if (!known.get(file)?.call) try { meta = JSON.parse(fs.readFileSync(file.replace(/jsonl$/, "meta.json"), "utf8")); } catch {}
+        const a = follow(file, meta.description ?? meta.agentType ?? "Helper", meta.toolUseId);
+        if (meta.toolUseId) { a.call = meta.toolUseId; a.name = meta.description ?? a.name; }
+        if (a.to) helpers.push(a);
+    }
+    helpers.sort((a, b) => a.from - b.from);
+    main.name = helpers.length ? "Manager" : "One agent"; main.role = "manager";
+    const agents = main.to ? [main, ...helpers] : [];
+    for (const a of helpers) {
+        a.by = Math.max(0, agents.findIndex((p) => p.byId.has(a.call)));
+        a.role = /\bevaluat/i.test(a.name) ? "evaluator" : /\btester\b/i.test(a.name) ? "tester" : /\b(test(er|ing)?|review(er)?|critic|break|verify|audit|attack)\b/i.test(a.name) && !/\b(build|implement|write|add|create|program)/i.test(a.name) ? "tester" : "programmer";
+    }
+    for (const a of agents) {
+        const open = a.steps.filter((s) => !s.to), last = open.at(-1), silent = Date.now() - Math.max(a.to, ...agents.filter((h) => h !== a && a === main).map((h) => h.to));
+        a.state = a.ended && (a !== main || !helpers.some((h) => !h.ended && Date.now() - h.to < QUIET)) ? "finished" : silent > QUIET ? "stopped" : "working";
+        a.until = a.state === "working" ? Date.now() : a.to;
+        const busy = a === main ? helpers.filter((h) => !h.ended && Date.now() - h.to < QUIET).length : 0;
+        a.now = a.state !== "working" ? "" : !last ? (a.ended && busy ? `waiting for ${busy} helper${busy > 1 ? "s" : ""}` : "thinking") : last.kind === "helper" ? `waiting for ${open.filter((s) => s.kind === "helper").length} helper${open.length > 1 ? "s" : ""}` : `${{ write: "writes", check: "checks with" }[last.kind] ?? (last.name === "Bash" ? "runs" : last.name === "Read" ? "reads" : last.name)} ${short(last.what)}`;
+        a.out = a.tokens = 0;
+        for (const u of a.usage.values()) { a.out += u.output_tokens ?? 0; a.tokens += (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0); }
+    }
+    return agents;
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const time = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.floor((ms % 60000) / 1000)} s`);
+const big = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1000 ? `${Math.round(n / 1000)} k` : String(n));
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const short = (s) => String(s ?? "").replaceAll(`${root}/`, "").replace(/^\/tmp\/\S*\/([^/\s]+)$/, "(temporary) $1").replace(/\s+/g, " ");
+
+function content(agents) {
+    if (!agents.length) return "<h1>Waiting for an agent</h1><p>Start Claude Code in this project. This page fills by itself.</p>";
+    const start = Math.min(...agents.map((a) => a.from)), end = Math.max(...agents.map((a) => a.until)), all = Math.max(1000, end - start);
+    const L = 210, W = 1100, R = 20, H = 46, top = 30, x = (t) => (L + ((t - start) / all) * (W - L - R)).toFixed(1), y = (i) => top + i * H + H / 2, height = top + agents.length * H + 8;
+    const step = [1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 18000, 43200, 86400].find((s) => all / 1000 / s <= 8) ?? 172800;
+    let svg = "";
+    for (let s = 0; s * 1000 <= all; s += step) svg += `<line class="grid" x1="${x(start + s * 1000)}" x2="${x(start + s * 1000)}" y1="${top - 6}" y2="${height}"/><text class="tick" x="${x(start + s * 1000)}" y="14" text-anchor="middle">${s < 60 ? `${s} s` : `${+(s / 60).toFixed(1)} min`}</text>`;
+    agents.forEach((a, i) => { if (i) svg += `<path class="link" d="M${x(a.from)} ${y(a.by)}V${y(i)}"/>${a.state === "finished" ? `<path class="link back" d="M${x(a.to)} ${y(i)}V${y(a.by)}"/>` : ""}`; });
+    agents.forEach((a, i) => {
+        svg += `<text class="name" x="0" y="${y(i) - 2}">${esc(cut(a.name, 27))}</text><text class="tick" x="0" y="${y(i) + 13}">${a.role === "manager" ? "" : `${a.role}, `}${time(a.until - a.from)}</text>`;
+        svg += `<rect class="life ${a.role}" x="${x(a.from)}" y="${y(i) - 3}" width="${Math.max(3, x(a.until) - x(a.from))}" height="6" rx="3"><title>${esc(a.name)}: ${time(a.until - a.from)}, ${a.steps.length} steps</title></rect>`;
+        for (const s of a.steps) {
+            if (s.kind === "look" || s.kind === "helper") continue;
+            const tip = `<title>${esc(s.kind === "write" ? `wrote ${short(s.file)}` : `${short(s.what).slice(0, 200)}\n${s.result ?? "running"}`)}</title>`;
+            svg += s.kind === "write" ? `<rect class="write ${a.role}" x="${x(s.from) - 4}" y="${y(i) - 9}" width="8" height="18" rx="2">${tip}</rect>` : `<g class="${s.bad ? "bad" : s.to ? "good" : "wait"}">${tip}<circle cx="${x(s.to || a.until)}" cy="${y(i)}" r="8"/><text x="${x(s.to || a.until)}" y="${y(i) + 4}" text-anchor="middle">${s.bad ? "✕" : s.to ? "✓" : "…"}</text></g>`;
+        }
+        if (a.state === "working") svg += `<circle class="pulse ${a.role}" cx="${x(a.until)}" cy="${y(i)}" r="6"/>`;
+    });
+    const files = new Map();
+    for (const a of agents) for (const s of a.steps) if (s.kind === "write" && s.file) { const f = files.get(s.file) ?? new Map(); f.set(a, (f.get(a) ?? 0) + 1); files.set(s.file, f); }
+    const checks = (a) => a.steps.filter((s) => s.kind === "check"), many = [...files].filter(([, by]) => by.size > 1), working = agents.filter((a) => a.state === "working").length;
+    const wrote = (a) => new Set(a.steps.filter((s) => s.kind === "write" && s.file).map((s) => s.file)).size;
+    const rows = agents.map((a) => `<tr><td><i class="dot ${a.role}"></i>${esc(a.name)}</td><td class="${a.state}">${a.state}</td><td class="now">${a.now ? `<code>${esc(cut(a.now, 90))}</code>` : `<span class="dim">${esc(cut(a.report.split("\n").find((l) => l.trim()) ?? "", 90))}</span>`}</td><td>${wrote(a)}</td><td>${checks(a).length}${checks(a).at(-1)?.to ? ` <b class="${checks(a).at(-1).bad ? "bad" : "good"}">${checks(a).at(-1).bad ? "✕" : "✓"}</b>` : ""}</td><td>${big(a.tokens)}</td><td>${time(a.until - a.from)}</td></tr>`).join("");
+    const list = (items) => `<ul>${items.map((s) => `<li>${s}</li>`).join("")}</ul>`;
+    const cards = agents.map((a, i) => `<section><h3><i class="dot ${a.role}"></i>${esc(a.name)}</h3><p class="dim">${a.role === "manager" ? "" : `${a.role}, `}${esc(a.model)}, ${a.steps.length} steps, ${big(a.out)} tokens written</p>
+<details data-k="b${i}"><summary>${i ? "What it was told" : "Your request"}</summary><pre>${esc(cut(a.brief, 6000))}</pre></details>
+<details data-k="s${i}"><summary>Every step (${a.steps.length})</summary>${list(a.steps.slice(-300).map((s) => `<span class="dim">${time(s.from - start)}</span> ${s.kind === "check" ? `<b class="${s.bad ? "bad" : "good"}">${s.bad ? "✕" : s.to ? "✓" : "…"}</b> ` : ""}${esc(s.name)} <code>${esc(cut(short(s.what), 160))}</code>${s.result ? ` <span class="dim">${esc(cut(s.result, 90))}</span>` : ""}`))}</details>
+<details data-k="r${i}"><summary>${a.state === "finished" ? "What it answered" : "What it said last"}</summary><pre>${esc(cut(a.report || "nothing yet", 6000))}</pre></details></section>`).join("");
+    return `<h1>${working ? `${working} of ${agents.length} ${agents.length > 1 ? "agents" : "agent"} working` : "All agents finished"}</h1><p>${esc(cut(agents[0].brief.split("\n")[0], 160))}</p>
+<p class="dim">Started ${esc(new Date(start).toLocaleTimeString())}, running for ${time(end - start)}, ${big(agents.reduce((s, a) => s + a.tokens, 0))} tokens</p>
+<div class="scroll"><table><tr><th>Agent</th><th>State</th><th>Right now</th><th>Files</th><th>Checks</th><th>Tokens</th><th>Time</th></tr>${rows}</table></div>
+${many.length ? `<p class="clash"><b>Written by more than one agent:</b> ${many.map(([f, by]) => `<code>${esc(short(f))}</code> (${[...by.keys()].map((a) => esc(a.name)).join(", ")})`).join("; ")}</p>` : ""}
+<h2>Timeline</h2><div class="key dim">${["manager", "programmer", "tester", "evaluator"].filter((r) => agents.some((a) => a.role === r)).map((r) => `<span><i class="dot ${r}"></i>${r === "manager" ? esc(agents[0].name.toLowerCase()) : r}</span>`).join("")}<span>▮ wrote a file</span><span><b class="good">✓</b> check passed</span><span><b class="bad">✕</b> check failed</span><span>line down: started, dashed: answered</span></div>
+<div class="scroll"><svg viewBox="0 0 ${W} ${height}" role="img" aria-label="Timeline of all agents">${svg}</svg></div>
+<h2>Files</h2><div class="scroll"><table><tr><th>File</th><th>Written by</th><th>Times</th></tr>${[...files].map(([f, by]) => [...by].map(([a, n]) => `<tr><td><code>${esc(short(f))}</code></td><td><i class="dot ${a.role}"></i>${esc(a.name)}</td><td>${n}</td></tr>`).join("")).join("") || '<tr><td colspan="3" class="dim">none yet</td></tr>'}</table></div>
+<h2>Details</h2>${cards}`;
+}
+const STYLE = `:root{color-scheme:light dark;--bg:#fff;--ink:#191919;--dim:#666;--line:#e4e4e4;--manager:#257de0;--programmer:#f47230;--tester:#00b894;--good:#0aac23;--bad:#dc3c3d}
+@media(prefers-color-scheme:dark){:root{--bg:#191919;--ink:#efefef;--dim:#9c9c9c;--line:#383838;--manager:#338ced;--programmer:#e76624;--tester:#00a888}}
+body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:1100px;margin:24px auto;padding:0 20px}h1{font-size:22px;margin:12px 0 0}h2{font-size:17px;margin:28px 0 6px}h3{font-size:16px;margin:0}p{margin:4px 0}
+header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--dim)}select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;max-width:min(520px,100%)}
+.dim,.tick{color:var(--dim);fill:var(--dim);font-size:13px}.tick{font-size:12px}svg{width:100%;min-width:760px;height:auto}.scroll{overflow-x:auto}svg text{fill:var(--ink)}svg .tick{fill:var(--dim)}.name{font-size:14px}.grid{stroke:var(--line)}
+.link{stroke:var(--dim);fill:none;stroke-width:1.5}.back{stroke-dasharray:3 3}.life{opacity:.45}.manager{fill:var(--manager)}.programmer{fill:var(--programmer)}.tester{fill:var(--tester)}.evaluator{fill:var(--dim)}.write{stroke:var(--bg);stroke-width:2}
+g circle{stroke:var(--bg);stroke-width:2}g.good circle{fill:var(--good)}g.bad circle{fill:var(--bad)}g.wait circle{fill:var(--dim)}svg g text{fill:#fff;font-size:11px;font-weight:700}b.good{color:var(--good)}b.bad{color:var(--bad)}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px}i.manager{background:var(--manager)}i.programmer{background:var(--programmer)}i.tester{background:var(--tester)}i.evaluator{background:var(--dim)}.key{display:flex;flex-wrap:wrap;gap:4px 18px;margin:4px 0 8px}
+section{border-top:1px solid var(--line);padding:14px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;margin:6px 0}code{font:13px ui-monospace,monospace;overflow-wrap:anywhere}ul{margin:4px 0;padding-left:18px}summary{cursor:pointer;font-size:13px;margin-top:8px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}th{font-size:13px}td:first-child{white-space:nowrap}.now{width:45%}td.working{font-weight:600}td.finished,td.stopped{color:var(--dim)}
+.clash{margin-top:10px;font-size:14px}.pulse{animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}`;
+const SCRIPT = `const app=document.getElementById("app"),pick=document.getElementById("pick"),live=document.getElementById("live");let es;
+function open(){es?.close();es=new EventSource("/events?s="+encodeURIComponent(pick.value));es.onopen=()=>live.textContent="live";es.onerror=()=>live.textContent="not connected, start .agentforge/trace again";
+es.onmessage=e=>{const d=JSON.parse(e.data);if(d.sessions){const v=pick.value;pick.innerHTML=d.sessions;pick.value=v;if(pick.selectedIndex<0)pick.selectedIndex=0}
+if(d.html===undefined)return;if(getSelection().toString())return;const was=new Set([...app.querySelectorAll("details[open]")].map(x=>x.dataset.k)),left=[...app.querySelectorAll(".scroll")].map(x=>x.scrollLeft);app.innerHTML=d.html;for(const x of app.querySelectorAll("details"))x.open=was.has(x.dataset.k);app.querySelectorAll(".scroll").forEach((x,i)=>x.scrollLeft=left[i]??0)}}
+pick.onchange=open;open();`;
+const page = (body, script) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Agents, ${esc(basename(root))}</title><style>${STYLE}</style>${script ? `<header><span id="live">connecting</span><label>Session <select id="pick"><option value="">newest, follows by itself</option></select></label><span>${esc(basename(root))}</span></header>` : ""}<main id="app">${body}</main>${script}</html>`;
+
+// What went wrong since the last time somebody asked. A single failed check is normal work and not listed.
+function facts(agents) {
+    const main = agents[0], since = main.steps.filter((s) => s.to && (/trace --facts/.test(s.what) || /^TEAM: /m.test(s.said))).at(-1)?.from ?? 0, wrong = [], also = [], writers = new Map();
+    const now = agents.filter((a) => a.to >= since);
+    for (const a of now) {
+        const steps = a.steps.filter((s) => s.from >= since), add = (s) => wrong.push(`${a.name}: ${s}`);
+        const refused = steps.filter((s) => s.bad && /permission|requires approval|not allowed|denied/i.test(s.said));
+        const costly = refused.length > 1 || refused.some((s) => s.kind === "check"); // one refused look around is nothing to learn from
+        for (const what of new Set(refused.map((s) => cut(s.what.replace(/\s+/g, " "), 240)))) (costly ? wrong : also).push(`${a.name}: refused: ${what}`); // word for word: a full path can be the reason
+        let row = 0, worst = 0, last;
+        for (const s of steps) if (s.kind === "check" && s.to) { row = s.bad && !refused.includes(s) ? row + 1 : 0; if (row > worst) { worst = row; last = s; } }
+        if (worst > 2) add(`${worst} failed checks in a row, the last one:\n    ${cut(last.said.trim(), 900).replaceAll("\n", "\n    ")}`);
+        for (const s of steps) if (s.kind === "check" && /^TIME LIMIT/m.test(s.said ?? "")) add(`hit the time limit: ${short(s.what)}`);
+        for (const s of steps) if (s.kind === "check" && /^FLAKY/m.test(s.said ?? "")) add(`a test that sometimes fails and sometimes passes: ${short(s.what)}`);
+        for (const s of steps) if (s.kind === "check") { const slow = /^SLOW: .*? now\./m.exec(s.said ?? "")?.[0]; if (slow) { add(slow); break; } }
+        const slept = steps.filter((s) => s.name === "Bash" && s.to - s.from > 10000 && /(^|[;&|(]\s*)sleep \d/.test(s.what)); // time spent on waiting, not on work
+        if (slept.length) add(`waited ${time(slept.reduce((n, s) => n + s.to - s.from, 0))} in ${slept.length} sleep command${slept.length > 1 ? "s" : ""}: ${cut(short(slept[0].what), 120)}`);
+        const caught = new Set(steps.filter((s) => s.kind === "check" && s.bad).flatMap((s) => s.said.split("\n").filter((l) => /^\s*(\(fail\)|✗|×|●|FAILED)/.test(l) || /\.request\.test\./.test(l))).map((l) => cut(l.trim(), 200)));
+        if (caught.size && a.role !== "manager") also.push(`${a.name}: failing tests on the way:\n    ${[...caught].slice(0, 8).join("\n    ")}`);
+        if (a !== main && (a.state === "stopped" || !a.report)) add("stopped without an answer");
+        if (a !== main && /^\W*BLOCKED/m.test(a.report)) add(`blocked: ${cut(a.report.trim(), 500)}`);
+        for (const s of steps) if (s.kind === "write" && s.file) writers.set(s.file, (writers.get(s.file) ?? new Map()).set(a.name, (writers.get(s.file)?.get(a.name) ?? 0) + 1));
+    }
+    for (const [f, by] of writers) if (!f.includes(".agentforge/")) {
+        if (by.size > 1) (/\.test\./.test(f) ? also : wrong).push(`${short(f)}: written by ${[...by.keys()].join(" and ")}`);
+        for (const [who, n] of by) if (n > 5) wrong.push(`${short(f)}: ${who} changed it ${n} times`);
+    }
+    for (const { at, said } of main.later) if (at >= since) also.push(`the owner said afterwards: ${cut(said.replace(/\s+/g, " "), 300)}`);
+    const head = now.map((a) => `${a.name}${a.role === "manager" ? "" : ` (${a.role})`}: ${time(a.until - Math.max(a.from, since))}, ${a.steps.filter((s) => s.kind === "check" && s.from >= since).length} checks`);
+    const list = (title, items) => (items.length ? `\n\n${title}\n${items.map((s) => `- ${s}`).join("\n")}` : "");
+    return { wrong, also, text: head.join("\n") + (list("Went wrong:", wrong) || "\n\nNothing went wrong.") + list("Also seen:", also) };
+}
+
+const age = (f) => Date.now() - (fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+const sessions = () => (fs.existsSync(home) ? fs.readdirSync(home) : []).filter((f) => f.endsWith(".jsonl")).map((f) => join(home, f)).sort((a, b) => age(a) - age(b));
+const team = (f) => fs.existsSync(join(f.replace(/\.jsonl$/, ""), "subagents"));
+// Stay with a session while it is busy, so two open sessions do not take turns on the screen.
+function newest(current) {
+    const all = sessions();
+    return current && age(current) < 60000 ? current : all.find((f) => team(f) && age(f) < 60000) ?? all[0];
+}
+const title = (f) => { const a = load(f); return a.length ? `${new Date(a[0].from).toLocaleString()}, ${a.length} agent${a.length > 1 ? "s" : ""}: ${cut(a[0].brief.split("\n")[0], 60)}` : ""; };
+
+const args = process.argv.slice(2), want = args.find((a) => !a.startsWith("--"));
+if (want === "list") { for (const f of sessions().slice(0, 20)) if (title(f)) console.log(`${basename(f).slice(0, 8)}  ${title(f)}`); process.exit(0); }
+const own = join(home, `${process.env.CLAUDE_CODE_SESSION_ID}.jsonl`);
+if (args.includes("--after")) { // verify asks this after a pass, because agents forget to look: is there something to learn?
+    const last = fs.existsSync(own) ? follow(own, "").later.at(-1) : undefined, saved = fs.statSync(join(root, ".agentforge/lessons.md"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    if (last && last.at > saved && /\b(not|never|always|wrong|instead|must|every|don'?t|shouldn'?t|no longer)\b|^no\b/i.test(last.said))
+        console.log(`LEARN: the owner said "${cut(last.said.replace(/\s+/g, " "), 200)}". Two questions before you answer. 1. Does it go for more than this one place here? Then add a line under "## Learned" in .agentforge/lessons.md: "- [area] what goes wrong -> what to do (${new Date().toISOString().slice(0, 10)}) seen 1". 2. Would it hit other projects too, because a library, format, tool or platform behaves that way? Then write the case described under "## Shared" there, also when a test here covers it now. If neither, or if you are a helper, ignore this.`);
+    if (args.includes("task") && fs.existsSync(own) && team(own)) {
+        const agents = load(own), { wrong, also } = facts(agents);
+        if (wrong.length && agents.length > 1) console.log(`TEAM: this went wrong. If you lead the team, do step 5, Learn, of .agentforge/team.md with it:\n${[...wrong, ...also].map((s) => `- ${s}`).join("\n")}`);
+    }
+    process.exit(0);
+}
+if (args.includes("--facts")) {
+    const log = fs.existsSync(own) ? own : sessions()[0], agents = log ? load(log) : [];
+    console.log(agents.length ? facts(agents).text : "No Claude Code session found for this folder. Session evidence is unavailable."); process.exit(agents.length ? 0 : 2);
+}
+const fixed = want && sessions().find((f) => basename(f).startsWith(want));
+if (want && !fixed) { console.log(`No session starts with "${want}". Try: .agentforge/trace list`); process.exit(1); }
+if (args.includes("--save")) {
+    const log = fixed ?? sessions().find(team) ?? sessions()[0], out = join(root, ".agentforge/cache/trace.html");
+    if (!log) { console.log("No Claude Code sessions found for this folder."); process.exit(1); }
+    fs.mkdirSync(join(root, ".agentforge/cache"), { recursive: true }); fs.writeFileSync(out, page(content(load(log)), ""));
+    console.log(`Saved ${out}`); process.exit(0);
+}
+
+const nonce = process.getBuiltinModule("node:crypto").randomBytes(16).toString("hex"), clients = new Set();
+const server = http.createServer((req, res) => {
+    // Only this computer, and only under its own name: a website cannot reach this page through a trick with DNS.
+    if (!["localhost", "127.0.0.1"].includes((req.headers.host ?? "").replace(/:\d+$/, "")) || req.method !== "GET") return res.writeHead(403).end();
+    const url = new URL(req.url, "http://localhost");
+    if (url.pathname === "/events") {
+        const s = url.searchParams.get("s"), c = { res, log: s ? sessions().find((f) => basename(f, ".jsonl") === s) : fixed, follows: !s && !fixed, last: "", tick: 0 };
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+        clients.add(c); req.on("close", () => clients.delete(c)); return push(c);
+    }
+    if (url.pathname !== "/") return res.writeHead(404).end();
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'` });
+    res.end(page("", `<script nonce="${nonce}">${SCRIPT}</script>`));
+});
+function push(c) {
+    try {
+        if (c.follows) c.log = newest(c.log);
+        const html = content(c.log ? load(c.log) : []), send = {};
+        if (html !== c.last) send.html = c.last = html;
+        if (c.tick++ % 10 === 0) send.sessions = `<option value="">newest, follows by itself</option>` + sessions().slice(0, 20).map((f) => [f, title(f)]).filter(([, t]) => t).map(([f, t]) => `<option value="${esc(basename(f, ".jsonl"))}">${esc(t)}</option>`).join("");
+        if (send.html || send.sessions) c.res.write(`data: ${JSON.stringify(send)}\n\n`);
+    } catch (e) { console.error(`could not read the log: ${e.message}`); }
+}
+setInterval(() => clients.forEach(push), 1000);
+server.on("error", (e) => { if (e.code !== "EADDRINUSE") throw e; server.listen(0, "127.0.0.1"); });
+server.on("listening", () => {
+    const at = `http://localhost:${server.address().port}`;
+    console.log(`Watch your agents live: ${at}\nStop with Ctrl+C.`);
+    const cmd = { darwin: "open", win32: "explorer", linux: process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? "xdg-open" : "" }[process.platform];
+    if (cmd && process.stdout.isTTY && !args.includes("--no-open")) spawn(cmd, [at], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+});
+server.listen(Number(process.env.PORT) || 4177, "127.0.0.1");

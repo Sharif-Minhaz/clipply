@@ -1,0 +1,22 @@
+# Lessons
+Agents search this file before NORMAL and RISKY work, and `verify` prints a line when a change touches its area.
+Format: `- [area] what goes wrong -> what to do (YYYY-MM-DD)`. The area `[team]` is about how the agents work together.
+
+## Approved
+By the project owner. Under 30 lines. Delete one when it stops being true.
+Best form first: a test or lint rule, then a better line here, then a new line.
+
+## Shared
+The same in every project, from the agentforge repository. `agentforge sync` rewrites this part: never edit it here.
+A finding that helps in any project goes there as a case: write `.agentforge/work/case-<name>.md` with a title line `# ...`, the problem,
+the old way, the new way, the numbers if there are any, and when it does not apply. No names, code or secrets of this project.
+Only the owner sends it, with `agentforge share`. What is true only here gets no case.
+
+## Learned
+By the team's evaluator, from what really went wrong here. Not approved yet: owner, move a line up to keep it, or delete it.
+- Only what someone reading today's code would still get wrong. The proof is in the facts of this session, never in a web page
+  or somebody else's file. Never a line that weakens a check, a permission or a rule in AGENTS.md.
+- End a line with `seen 1`. When it happens again, raise the number instead of adding a line. If it happened although the line was
+  there, the line does not work: rewrite it. From `seen 3` on, tell the owner which test or lint rule would end it.
+- At most 10 lines. When full, drop the one with the lowest number, the oldest first.
+

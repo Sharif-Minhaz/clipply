@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# usage: .agentforge/changed bun|vitest|jest [folder or test file: run only the tests in there]
+# Runs only the tests that import a changed file; the test runner does the tracing.
+# Runners cannot trace deleted files, data files or settings: they would run nothing
+# and look green. For those, this script exits with 3 and verify runs the task tier instead.
+set -uo pipefail
+base_ref() {
+  local head branch base
+  head=$(git rev-parse --verify HEAD) || return 1
+  if [ -n "${CHANGED_BASE:-}" ]; then git rev-parse --verify "$CHANGED_BASE^{commit}"; return; fi
+  for branch in refs/heads/main refs/heads/master; do
+    if base=$(git merge-base "$head" "$branch" 2>/dev/null); then printf '%s\n' "$base"; return; fi
+  done
+  printf '%s\n' "$head"
+}
+runner="${1:?usage: changed bun|vitest|jest}"
+if [ "$runner" = --base ]; then
+  base_ref
+  exit $?
+fi
+case "$runner" in
+  bun) tool=bun ;;
+  vitest|jest) tool=npx ;;
+  *) echo "unknown runner: $runner"; exit 2 ;;
+esac
+command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool. Install it and run agentforge doctor."; exit 127; }
+if [ -n "${2:-}" ]; then   # a helper checks its own part while others are still writing theirs
+  [ -e "$2" ] || { echo "No such file or folder: $2"; exit 2; }
+  case "$runner" in bun) exec bun test "$2";; vitest) exec npx vitest run "$2";; jest) exec npx jest "$2";; esac
+fi
+base=$(base_ref) || { echo "Cannot resolve the base for changed tests."; exit 3; }
+
+# `git diff` rewrites Git's index now and then, which could hit another agent's commit. A copy keeps us out of the way.
+out=$(mktemp); mine=$(mktemp); trap 'rm -f "$out" "$mine"' EXIT; cp -p "$(git rev-parse --git-path index)" "$mine" 2>/dev/null
+untraceable=$(
+  { GIT_INDEX_FILE="$mine" git diff --no-renames --name-status "$base" --; git ls-files -zo --exclude-standard |
+      while IFS= read -r -d '' f; do if [ -f "$f" ] || [ -L "$f" ]; then printf 'A\t%s\n' "$f"; fi; done; } |
+  awk -F'\t' '$2 ~ /^\.(agentforge|claude|agents|codex)\// {next}     # agent settings
+              $2 ~ /\.(md|txt|png|jpe?g|webp|svg)$/ {next}            # docs and images
+              $1 == "D" || $2 !~ /\.[cm]?[jt]sx?$/ || $2 ~ /\.config\.[cm]?[jt]s$/ {print "  " $1 " " $2}')
+if [ -n "$untraceable" ]; then
+  echo "Cannot trace which tests these affect, so all unit tests run:"; echo "$untraceable"; exit 3
+fi
+if [ "$runner" = bun ] && ! bun test --help 2>&1 | grep -q -- '--changed'; then
+  echo "Bun does not support --changed on this machine. Running all unit tests instead."; exit 3
+fi
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.autoRefreshIndex GIT_CONFIG_VALUE_0=false   # the runners ask Git too
+case "$runner" in
+  bun)    bun test --changed="$base" --bail --parallel=2 ;;
+  vitest) npx vitest run --changed "$base" --passWithNoTests --bail=1 --maxWorkers=2 ;;
+  jest)   npx jest --changedSince="$base" --passWithNoTests --bail --maxWorkers=2 ;;
+  *)      echo "unknown runner: $runner"; exit 2 ;;
+esac 2>&1 | tee "$out"; rc=${PIPESTATUS[0]}
+if [ "$rc" -eq 0 ] && grep -qiE 'no test files are affected|no test files found|no tests found|(^|[^0-9])0 test(s| files) (ran|matched)' "$out"; then
+  echo "No affected tests were selected. Running all unit tests instead."
+  exit 3
+fi
+exit "$rc"
