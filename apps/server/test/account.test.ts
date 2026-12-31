@@ -11,7 +11,7 @@ const fakeKeysFor = () => {
 import { kvRepo, migrate } from '@clipply/database';
 import { openTestDb } from '@clipply/database/testing';
 import { createLogger } from '@clipply/logger';
-import { ACCOUNT_DATA_AT_RISK, MAX_SHARE_BYTES } from '@clipply/shared-schemas';
+import { ACCOUNT_DATA_AT_RISK, MAX_SHARE_BYTES, MAX_SHARE_FILE_BYTES } from '@clipply/shared-schemas';
 import { AccountController, ClipLibrary, type AccountDeps, type StoredSession } from '@clipply/sync-engine';
 
 import { signParams } from '../src/modules/storage/cloudinary';
@@ -92,7 +92,7 @@ describe('AccountController (shared by desktop and Android)', () => {
     expect(phone.session()).toEqual(signedIn);
   });
 
-  it('shares a text clip as a link that works in a browser, with formatting dropped, and refuses everything else', async () => {
+  it('shares a clip as a link that works in a browser, with formatting dropped, and refuses what is too large', async () => {
     const pc = await app('lena', 'PC');
     const { id: early } = (await pc.library.capture({ type: 'text', text: 'before signing in' }))!;
     await expect(pc.account.shareClip(early)).rejects.toThrow('Sign in first');
@@ -110,16 +110,28 @@ describe('AccountController (shared by desktop and Android)', () => {
     const { id: file } = (await pc.library.capture({ type: 'file', mime: 'text/plain', name: 'a.txt', data: Uint8Array.of(65) }))!;
     const { id: long } = (await pc.library.capture({ type: 'text', text: 'x'.repeat(MAX_SHARE_BYTES + 1) }))!;
     const { id: longest } = (await pc.library.capture({ type: 'text', text: 'x'.repeat(MAX_SHARE_BYTES) }))!;
-    for (const other of [image, file]) await expect(pc.account.shareClip(other)).rejects.toThrow('only text');
+    const { id: large } = (await pc.library.capture({ type: 'image', mime: 'image/png', data: new Uint8Array(MAX_SHARE_FILE_BYTES + 1) }))!;
+    for (const [other, name] of [[image, 'image.png'], [file, 'a.txt']] as const) {
+      const link = (await pc.account.shareClip(other)).url;
+      expect(link).toMatch(/\.file$/);
+      const opened = await openSharePage(link);
+      await opened.click('open');
+      expect(opened.document.getElementById('save')!.getAttribute('download')).toBe(name);
+    }
+    await expect(pc.account.shareClip(large)).rejects.toThrow('This image is too large for a secret link. The limit is 3 MB.');
     await expect(pc.account.shareClip(long)).rejects.toThrow('The limit is 256 KB');
     await expect(pc.account.shareClip(longest)).resolves.toBeTruthy();
-    // Only the two links that were made; one is used up.
+    // Four links were made and three are used up.
     expect(await h.store.c.shares.countDocuments()).toBe(1);
 
     // A server from before this feature.
     const old = pc.relaunch({ fetch: async (input, init) => (String(input).endsWith('/v1/share') ? new Response('{"error":"not_found"}', { status: 404 }) : fetch(input, init)) });
     await old.init();
     await expect(old.shareClip(longest)).rejects.toThrow('too old for secret links');
+    // One that has text links only: it would refuse the size of a file, not say why.
+    const textOnly = pc.relaunch({ fetch: async (input, init) => (String(input).endsWith('/v1/sync/head') ? Response.json({ seq: 0, keyEpoch: 1, features: ['chunks', 'ocr'] }) : fetch(input, init)) });
+    await textOnly.init();
+    await expect(textOnly.shareClip(file)).rejects.toThrow('too old for secret links to images and files');
   });
 
   it('runs the whole user journey: sign in, vault, approve a second device, sync, revoke', async () => {

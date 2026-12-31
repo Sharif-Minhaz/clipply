@@ -96,7 +96,7 @@ export interface JoinCodeDoc {
   createdAt: Date;
 }
 
-/** The text behind a secret link: ciphertext whose key only the link has. Deleted when opened. */
+/** The text or file behind a secret link: ciphertext whose key only the link has. Deleted when opened. */
 export interface ShareDoc {
   /** sha256 of the link's id. */
   _id: string;

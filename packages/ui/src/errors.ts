@@ -30,6 +30,7 @@ const CODES: Record<string, string> = {
   unknown_user: 'Your session has expired. Sign in again.',
   vault_not_initialized: 'This account has no connected device yet. Sign in on your first device to set it up.',
   share_limit: 'You have made 50 secret links today, which is the limit. Try again tomorrow.',
+  share_file_limit: 'You have made 20 secret links to larger files today, which is the limit. Text and small files still work.',
   rate_limited: 'Too many attempts. Wait a minute and try again.',
 };
 

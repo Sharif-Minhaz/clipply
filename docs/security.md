@@ -14,7 +14,7 @@ version is in the [README](../README.md#privacy).
 |---|---|---|
 | Clip content, images, files, thumbnails | No | Per-item key, XChaCha20-Poly1305; blobs go to the server's disk or Cloudinary as opaque private files |
 | Type, title, favorite, pinned, text recognized in images, source device, timestamps | No | Inside the encrypted `meta` field; filtering and search run locally |
-| Text behind a secret link | No | AES-256-GCM; the key is only in the part of the link after the `#`. Deleted when opened, or after 24 hours |
+| Text, image or file behind a secret link, with its name and type | No | AES-256-GCM; the key is only in the part of the link after the `#`. Deleted when opened, or after 24 hours |
 | Vault keys, device private keys, recovery key | Never sent | Only public keys and sealed keyrings reach the server |
 | Exact content length | No | Padded to size buckets (256 B / 4 KiB / 64 KiB steps) |
 | Account name, device names, platform, app version, last-seen time | Yes | Needed for the account and the Devices screen before unlock |
@@ -118,6 +118,7 @@ Protocol details: [docs/encryption.md §5](encryption.md#5-protocols).
 - **Logs:** content and secrets redacted; desktop log at `~/.config/Clipply/logs/main.log` (`0600`, rotated at 2 MB).
 - **App lock** (optional): keeps out someone holding the unlocked phone or sitting at the unlocked computer. It is not another layer of encryption: whoever can read this login's files and keyring on the desktop does not need the passcode.
 - **Home screen widget** (Android, only if you place it): shows clip text to anyone who sees the home screen. Its copy of the texts is Keystore-encrypted, and removed with the widget, on sign-out and by the app lock.
+- **Microphone:** used only while you record a voice clip, and released when you stop or Clipply is hidden. The desktop window refuses every other browser permission, the camera included.
 - **Password-manager clips** are skipped (Android `EXTRA_IS_SENSITIVE`, Linux `x-kde-passwordManagerHint`).
 
 ## Android permissions
@@ -128,6 +129,7 @@ From [AndroidManifest.xml](../apps/mobile/android/app/src/main/AndroidManifest.x
 |---|---|
 | `INTERNET` | Sync, sign-in, encrypted blob upload/download |
 | `POST_NOTIFICATIONS` (13+) | Only when you first choose "Paste in order"; its notification offers the next clip and never shows any text |
+| `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` | Only when you first record a voice clip; the microphone is released when you stop, close the recorder or leave Clipply |
 | `READ_MEDIA_IMAGES` (13+) / `READ_EXTERNAL_STORAGE` (12 and below) | Only if you enable "Import new screenshots"; only new files in `Screenshots` |
 | `REQUEST_INSTALL_PACKAGES` | Only to open the installer for Clipply's own APK when you tap **Update** |
 
@@ -145,7 +147,7 @@ On start, then at most once a day on focus, each app sends one anonymous `GET ht
 - The server can withhold changes or replay an older item version; it cannot read or forge content.
 - A removed device colluding with the server could briefly target a device that has not synced since the removal.
 - A pairing QR code seen by someone else is as sensitive as the 12-digit code; it expires after 10 minutes and is single-use.
-- Whoever has a secret link first can read its text, and whoever runs the server could change the page that decrypts it. It cannot be taken back once sent; it ends after 24 hours.
+- Whoever has a secret link first can open it, and whoever runs the server could change the page that decrypts it. It cannot be taken back once sent; it ends after 24 hours. A photo is sent unchanged, with any location saved in it.
 - Backups (export/import) use PBKDF2-SHA256 with 600,000 iterations; a weak passphrase is the weak point. Files over 10 MB are not included.
 - Files over 10 MB need a server of at least this version and reach other devices only on this app version or newer; older apps list them but cannot open them.
 - Android: no push notifications; new items appear when you open the app. Text, images and files up to 10 MB captured while the app is closed upload in the background; larger files and very large photos (over 24 megapixels) upload when you open it.

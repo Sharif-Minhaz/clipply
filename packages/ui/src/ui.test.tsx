@@ -258,6 +258,17 @@ describe('secret link of a clip', () => {
     expect(await dialog.findByRole('button', { name: 'Copied' })).toBeTruthy();
   });
 
+  it('is there for an image too, and warns that a photo keeps its location', async () => {
+    const user = userEvent.setup();
+    lib.add('photo', 'beach', 'image', Date.now());
+    render(<ClipplyProvider client={lib.client()}><Screen /></ClipplyProvider>);
+    await user.click(within((await screen.findAllByRole('article'))[0]!).getByRole('button', { name: 'More' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Share as secret link' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Secret link' }));
+    expect(await dialog.findByText(/can open the image, once/)).toBeTruthy();
+    expect(dialog.getByText(/any location saved in the photo/)).toBeTruthy();
+  });
+
   it('says in plain words why there is no link', async () => {
     const dialog = await open(userEvent.setup(), { shareClip: async () => { throw new Error('POST /v1/share → 429: share_limit'); } });
     expect((await dialog.findByRole('alert')).textContent).toMatch(/50 secret links today/);
@@ -685,7 +696,7 @@ describe('shared UI', () => {
     const save = vi.fn();
     render(<ClipplyProvider client={lib.client()}><AddClip dial actions={[{ icon: Plus, label: 'Save clipboard', onClick: save }]} /></ClipplyProvider>);
     await user.click(screen.getByRole('button', { name: 'Add to Clipply' }));
-    expect(screen.getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Text', 'Image', 'File', 'Save clipboard']);
+    expect(screen.getAllByRole('menuitem').map((b) => b.textContent)).toEqual(['Text', 'Image', 'File', 'Voice', 'Save clipboard']);
     await user.click(screen.getByRole('menuitem', { name: 'Save clipboard' }));
     expect(save).toHaveBeenCalledOnce();
     expect(screen.queryByRole('menu')).toBeNull();

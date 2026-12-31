@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { FilePlus, ImagePlus, NotebookPen, Plus, X, type LucideProps } from 'lucide-react';
+import { FilePlus, ImagePlus, Mic, NotebookPen, Plus, X, type LucideProps } from 'lucide-react';
 import { MAX_FILE_BYTES } from '@clipply/shared-schemas';
 import type { ManualInput } from '@clipply/sync-engine';
 
 import { useClipply } from './client';
 import { formatBytes } from './time';
+import { VoiceRecorder } from './voice';
 
 type PickKind = 'image' | 'file';
 
@@ -17,7 +18,7 @@ export interface AddAction {
 const errorText = (e: unknown): string => (e instanceof Error ? e.message.replace(/^\w+Error: /, '') : String(e));
 
 /**
- * The Add button (a floating + with `dial`): add a note, an image or a file by hand. Added items are encrypted and synced like
+ * The Add button (a floating + with `dial`): add a note, an image, a file or a voice recording by hand. Added items are encrypted and synced like
  * copied ones; files and images up to MAX_FILE_BYTES (large ones in chunks) reach the other devices.
  * `className` positions the wrapper. `snippet`: it only writes snippets (the Snippets list).
  * `dial` shows the choices as a Material-style speed dial (phones); `actions` adds choices nearest the button.
@@ -27,6 +28,7 @@ export function AddClip({ className = '', dial = false, actions = [], snippet = 
   const [menu, setMenu] = useState(false);
   // null = closed; otherwise the composer is open with this starting text (kept for a retry after a failed add).
   const [writing, setWriting] = useState<Written | null>(null);
+  const [recording, setRecording] = useState(false);
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null);
   const inputs = { image: useRef<HTMLInputElement>(null), file: useRef<HTMLInputElement>(null) };
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -73,15 +75,17 @@ export function AddClip({ className = '', dial = false, actions = [], snippet = 
     await add({ type, name: file.name.slice(0, 255) || 'file', mime: mime.slice(0, 255), data: new Uint8Array(await file.arrayBuffer()) });
   };
 
-  const choose = (what: 'text' | PickKind): void => {
+  const choose = (what: 'text' | 'voice' | PickKind): void => {
     setMenu(false);
     if (what === 'text') setWriting({ text: '', title: '' });
+    else if (what === 'voice') setRecording(true);
     else inputs[what].current?.click();
   };
   const items: AddAction[] = [
     { icon: NotebookPen, label: 'Text', onClick: () => choose('text') },
     { icon: ImagePlus, label: 'Image', onClick: () => choose('image') },
     { icon: FilePlus, label: 'File', onClick: () => choose('file') },
+    { icon: Mic, label: 'Voice', onClick: () => choose('voice') },
     ...actions.map((a) => ({ ...a, onClick: () => (setMenu(false), a.onClick()) })),
   ];
 
@@ -125,6 +129,7 @@ export function AddClip({ className = '', dial = false, actions = [], snippet = 
       </div>
       <input ref={inputs.image} type="file" accept="image/*" hidden onChange={(e) => void onPicked('image', e.target.files).finally(() => (e.target.value = ''))} />
       <input ref={inputs.file} type="file" hidden onChange={(e) => void onPicked('file', e.target.files).finally(() => (e.target.value = ''))} />
+      {recording && <VoiceRecorder onAdd={add} onClose={() => setRecording(false)} />}
       {writing !== null && (
         <TextComposer
           initial={writing}

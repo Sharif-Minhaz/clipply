@@ -56,6 +56,7 @@ The vault keyring and device private keys are wrapped with a non-exportable AES-
 | Copy image to clipboard | `ClipImageProvider` | serves bytes from memory via a pipe — no plaintext image file |
 | Blob transfer | plugin `uploadBlob` / `downloadBlob` | native HTTP, ciphertext only |
 | Text in images (OCR) | `src/services/ocr.ts` + plugin `recognizeText` | Two engines read every image. ML Kit reads Latin script only, so tesseract.js 7 (in a web worker) also runs, one pass per language chosen in Settings (Bengali by default; Arabic, Hindi, Japanese), each with English; the pass with the highest page confidence counts, and its text is used when it found a word of that language's script with confidence ≥ 80. An engine that reports nothing for 60 s fails its scan instead of leaving it running. All language data is bundled (`/ocr/*.traineddata`, `vite.config.ts`) |
+| Voice clips | `packages/ui/src/voice.tsx` | `MediaRecorder` in the WebView (WebM/Opus, 32 kbit/s, 30 minutes at most), stored as a file clip. Capacitor asks for `RECORD_AUDIO` on first use. Leaving the app stops the recording and keeps it. Not yet tried on a device |
 | Backup / Save file | plugin `saveDocument` / `openDocument` | Storage Access Framework pickers: the user chooses the location; no storage permission |
 
 Token sharing: the worker may rotate the refresh token; `AccountController` re-reads the stored session before refreshing so the two never replay each other's token.

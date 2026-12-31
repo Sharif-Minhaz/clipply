@@ -148,10 +148,15 @@ export type DownloadUrlResponse = z.infer<typeof DownloadUrlResponse>;
 
 /** Longest text a link carries, as UTF-8 bytes. */
 export const MAX_SHARE_BYTES = 256 * 1024;
+/** Largest image or file a link carries: as base64url it still fits the API's 4 MB JSON limit, and Vercel's. */
+export const MAX_SHARE_FILE_BYTES = 3_000_000;
 export const SHARE_TTL_MS = 86_400_000;
 
-/** Nonce and tag, and the largest padding step above MAX_SHARE_BYTES (crypto's `pad`), in base64url. */
-const SHARE_BOX_MAX = Math.ceil(((MAX_SHARE_BYTES + 4096 + 28) * 4) / 3);
+/** `extra`: nonce and tag, the largest padding step (crypto's `pad`), and for a file its encrypted name and type; in base64url. */
+const boxMax = (bytes: number, extra: number): number => Math.ceil(((bytes + extra) * 4) / 3);
+/** A longer box can only be a file; the server allows fewer of those. */
+export const SHARE_TEXT_BOX_MAX = boxMax(MAX_SHARE_BYTES, 4096 + 28);
+const SHARE_BOX_MAX = boxMax(MAX_SHARE_FILE_BYTES, 65_536 + 28 + 4096);
 
 /** 16 random bytes; all the server needs to hand the ciphertext out, so it is a secret too. */
 export const ShareId = B64.length(22);

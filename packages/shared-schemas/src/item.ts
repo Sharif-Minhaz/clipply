@@ -59,7 +59,7 @@ export const MAX_CHUNKS = Math.ceil(MAX_FILE_BYTES / CHUNK_BYTES);
 export const OCR_MAX = 40_000;
 
 /** Optional server abilities, announced in SyncHead so a client never sends what an older server would drop. */
-export const SERVER_FEATURES = ['chunks', 'ocr'] as const;
+export const SERVER_FEATURES = ['chunks', 'ocr', 'share-files'] as const;
 export type ServerFeature = (typeof SERVER_FEATURES)[number];
 
 /** Encrypted body stored as a private Cloudinary raw asset instead of inline. */

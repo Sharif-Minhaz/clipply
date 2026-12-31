@@ -1,12 +1,14 @@
 import { createApiClient, ApiError, type ApiClient } from '@clipply/api-client';
-import { createKeyring, rosterEntry, sealShare, toB64, utf8, type Keyring } from '@clipply/crypto';
+import { createKeyring, rosterEntry, sealShare, sealShareFile, toB64, utf8, type Keyring } from '@clipply/crypto';
 import { kvRepo, outboxRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
 import type { ZodType } from 'zod';
 import {
-  ACCOUNT_DATA_AT_RISK, AccountName, JoinCode, joinCodeFrom, JOIN_CODE_LENGTH, MAX_SHARE_BYTES, ServerPassword, ServerUrl, type DeviceOs, type DevicePlatform, type Device, type JoinCodeResponse, type ShareLink, type SignInInput,
+  ACCOUNT_DATA_AT_RISK, AccountName, JoinCode, joinCodeFrom, JOIN_CODE_LENGTH, MAX_SHARE_BYTES, MAX_SHARE_FILE_BYTES, ServerPassword, ServerUrl, type DeviceOs, type DevicePlatform, type Device, type ItemMeta, type JoinCodeResponse, type ShareLink, type SignInInput,
 } from '@clipply/shared-schemas';
 
+import { saveFileName } from './content';
+import { TEXT_KINDS } from './flags';
 import type { ClipLibrary } from './library';
 import { SYNC_CURSOR, SyncEngine, type BlobDownloader, type BlobUploader } from './sync';
 import {
@@ -287,22 +289,36 @@ export class AccountController {
   }
 
   /**
-   * A link that shows this text clip once to anyone who has it, within 24 hours (docs/encryption.md §9). The server gets
+   * A link that opens this clip once for anyone who has it, within 24 hours (docs/encryption.md §9). The server gets
    * ciphertext only; the key is after the link's #. Never log or store the link.
    */
   async shareClip(id: string): Promise<ShareLink> {
     const server = this.serverUrl;
     if (!server || !this.session) throw new Error('Sign in first: secret links go through your Clipply server.');
-    const text = await this.d.library.plainText(id);
-    if (utf8(text).length > MAX_SHARE_BYTES) throw new Error(`This text is too long for a secret link. The limit is ${MAX_SHARE_BYTES / 1024} KB.`);
-    const { key, box } = await sealShare(text);
+    const meta = this.d.library.get(id)?.meta;
+    const file = meta !== undefined && !TEXT_KINDS.has(meta.kind);
+    const { key, box } = file ? await this.sealFile(id, meta) : await this.sealText(id);
     try {
       const share = await this.api.createShare({ box });
-      return { url: `${new URL('/v1/share', server).href}#${share.id}.${key}`, expiresAt: share.expiresAt };
+      // `.file` only tells the page what to call it before it is opened.
+      return { url: `${new URL('/v1/share', server).href}#${share.id}.${key}${file ? '.file' : ''}`, expiresAt: share.expiresAt };
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'not_found') throw new Error('Your Clipply server is too old for secret links. Update it, then try again.');
       throw error;
     }
+  }
+
+  private async sealText(id: string): Promise<{ key: string; box: string }> {
+    const text = await this.d.library.plainText(id);
+    if (utf8(text).length > MAX_SHARE_BYTES) throw new Error(`This text is too long for a secret link. The limit is ${MAX_SHARE_BYTES / 1024} KB.`);
+    return sealShare(text);
+  }
+
+  private async sealFile(id: string, meta: ItemMeta): Promise<{ key: string; box: string }> {
+    // Before the contents are read: they may have to be downloaded first.
+    if (meta.size > MAX_SHARE_FILE_BYTES) throw new Error(`This ${meta.kind} is too large for a secret link. The limit is ${MAX_SHARE_FILE_BYTES / 1_000_000} MB.`);
+    if (!(await this.api.syncHead()).features.includes('share-files')) throw new Error('Your Clipply server is too old for secret links to images and files. Update it, then try again.');
+    return sealShareFile({ name: saveFileName(meta), mime: meta.mime, data: await this.d.library.readBody(id) });
   }
 
   /** The server in use: the person's choice, else this build's default. */

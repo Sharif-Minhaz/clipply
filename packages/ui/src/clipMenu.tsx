@@ -44,11 +44,9 @@ export function useClipMenu({ id, meta, preview }: Pick<ClipView, 'id' | 'meta' 
           // A favorite is there to stay, and every snippet is one.
           ...(isFavorite(meta) ? [] : [{ label: expires ? 'Change when it deletes itself' : 'Delete itself after…', icon: Timer, run: () => setMode('expiry') }]),
           ...(TEXT_KINDS.has(meta.kind)
-            ? [
-                { label: 'Show as QR code', icon: QrCode, run: () => setMode('qr') },
-                { label: 'Share as secret link', icon: Link, run: () => setMode('share') },
-              ]
+            ? [{ label: 'Show as QR code', icon: QrCode, run: () => setMode('qr') }]
             : []),
+          { label: 'Share as secret link', icon: Link, run: () => setMode('share') },
         ]}
       />
     ) : mode === 'expiry' ? (
@@ -71,7 +69,7 @@ export function useClipMenu({ id, meta, preview }: Pick<ClipView, 'id' | 'meta' 
       <Sheet role="dialog" label="Secret link" onClose={close}>
         <div className="space-y-3 p-2">
           <p className="truncate text-sm font-medium">{title}</p>
-          <SecretLink id={id} />
+          <SecretLink id={id} kind={meta.kind} />
         </div>
       </Sheet>
     ) : mode === 'name' ? (

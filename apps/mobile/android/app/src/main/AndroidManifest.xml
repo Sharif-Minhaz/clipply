@@ -102,6 +102,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Only requested when the user first chooses Paste in order: the notification offers the next clip. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Only requested when the user first records a voice clip. The WebView needs both to open the microphone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Only requested when the user turns on screenshot import. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />

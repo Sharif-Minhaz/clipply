@@ -3,8 +3,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { sealShare } from '@clipply/crypto';
-import { CreateShareRequest, SHARE_TTL_MS } from '@clipply/shared-schemas';
+import { sealShare, sealShareFile } from '@clipply/crypto';
+import { CreateShareRequest, MAX_SHARE_FILE_BYTES, SHARE_TEXT_BOX_MAX, SHARE_TTL_MS } from '@clipply/shared-schemas';
 
 import { bearer, signIn, startHarness, type Harness, type TestDevice } from './helpers';
 import { openSharePage } from './sharePage';
@@ -33,6 +33,16 @@ async function link(text: string): Promise<{ url: string; id: string; key: strin
   expect(res.status).toBe(200);
   return { url: `${origin}/v1/share#${res.body.id}.${key}`, id: res.body.id, key };
 }
+/** A link to a file, opened in a browser. */
+async function openFile(file: Parameters<typeof sealShareFile>[0], ending = '.file') {
+  const { key, box } = await sealShareFile(file);
+  const page = await openSharePage(`${origin}/v1/share#${(await create(device, box)).body.id}.${key}${ending}`);
+  const label = page.document.getElementById('open')!.textContent;
+  await page.click('open');
+  const el = (id: string) => page.document.getElementById(id)!;
+  const blob = (id: string, attribute: string) => page.blobs.get(el(id).getAttribute(attribute) ?? '');
+  return { page, label, el, blob };
+}
 const count = () => h.store.c.shares.countDocuments();
 
 describe('the page behind a secret link', () => {
@@ -44,7 +54,7 @@ describe('the page behind a secret link', () => {
     expect(page.requests).toEqual([]);
     await page.click('open');
     expect(page.text()).toBe(text);
-    expect(page.document.querySelector('img')).toBeNull();
+    expect(page.document.querySelector('img[src]')).toBeNull();
     await page.click('copy');
     expect(page.copied).toEqual([text]);
     expect(page.requests).toEqual([{ url: `${origin}/v1/share/open`, body: JSON.stringify({ id }) }]);
@@ -88,6 +98,36 @@ describe('the page behind a secret link', () => {
     expect(wrong.text()).toBeNull();
   });
 
+  it('shows an image, and saves it byte for byte under a harmless name', async () => {
+    // A line break and the padding byte, which mark where the parts end, are in the contents too.
+    const data = Uint8Array.of(0x89, 10, 0, 0x80, 10, 0x80, 0, 0);
+    const { page, label, el, blob } = await openFile({ name: '../..\\<b>\u202egnp.exe', mime: 'image/png', data });
+    expect(label).toBe('Open file');
+    expect(page.title()).toBe('File shared with you');
+    expect(page.text()).toBeNull();
+    expect(el('save').getAttribute('download')).toBe('_..__b__gnp.exe');
+    expect(el('name').textContent).toBe(el('save').getAttribute('download'));
+    expect(blob('save', 'href')!.type).toBe('application/octet-stream');
+    expect(new Uint8Array(await blob('save', 'href')!.arrayBuffer())).toEqual(data);
+    expect([el('image').hidden, el('audio').hidden, blob('image', 'src')!.type]).toEqual([false, true, 'image/png']);
+  });
+
+  it('only saves what could hold a script, whatever it calls itself', async () => {
+    const data = new TextEncoder().encode('<script>alert(1)</script>');
+    for (const mime of ['text/html', 'image/svg+xml', 'IMAGE/SVG+XML; charset=utf-8', 'audio/x"><script>', '']) {
+      const { el, blob, page } = await openFile({ name: 'photo.png', mime, data });
+      expect([el('file').hidden, el('image').hidden, el('audio').hidden], mime).toEqual([false, true, true]);
+      expect([...page.blobs.values()].map((b) => b.type), mime).toEqual(['application/octet-stream']);
+      expect(blob('save', 'href')!.size).toBe(data.length);
+    }
+  });
+
+  it('plays a voice clip, and opens a file whose link lost its ending', async () => {
+    const { el, label, blob } = await openFile({ name: 'Voice.webm', mime: 'audio/webm', data: Uint8Array.of(1) }, '');
+    expect(label).toBe('Show text');
+    expect([el('file').hidden, el('audio').hidden, el('image').hidden, blob('audio', 'src')!.type]).toEqual([false, false, true, 'audio/webm']);
+  });
+
   it('lets only its own script and style run', async () => {
     const res = await request(h.app).get('/v1/share');
     expect(res.headers).toMatchObject({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' });
@@ -102,15 +142,29 @@ describe('the page behind a secret link', () => {
 });
 
 describe('limits of secret links', () => {
-  it('takes the largest text and nothing larger', async () => {
-    const max = CreateShareRequest.shape.box;
-    const { box } = await sealShare('x'.repeat(256 * 1024));
-    expect((await create(device, box)).status).toBe(200);
+  it('takes the largest text and the largest file with the longest name, and nothing larger', async () => {
+    const text = await sealShare('x'.repeat(256 * 1024));
+    expect(text.box.length).toBeLessThanOrEqual(SHARE_TEXT_BOX_MAX);
+    expect((await create(device, text.box)).status).toBe(200);
+    // A control character is the longest one in JSON: six bytes.
+    const file = await sealShareFile({ name: '\u0001'.repeat(255), mime: '\u0001'.repeat(255), data: new Uint8Array(MAX_SHARE_FILE_BYTES) });
+    expect((await create(device, file.box)).status).toBe(200);
     const before = await count();
-    let n = box.length;
-    while (max.safeParse('A'.repeat(n)).success) n++;
-    expect((await create(device, 'A'.repeat(n))).status).toBe(400);
+    expect((await create(device, 'A'.repeat(CreateShareRequest.shape.box.maxLength! + 1))).status).toBe(400);
     expect(await count()).toBe(before);
+  });
+
+  it('allows 20 larger files per account a day, also all at once, and text after that', async () => {
+    const day = 86_400_000;
+    h.clock.now = Math.ceil(h.clock.now / day) * day;
+    const heavy = await signIn(h, 'photographer');
+    const big = 'A'.repeat(SHARE_TEXT_BOX_MAX + 1);
+    const before = await count();
+    const statuses = await Promise.all(Array.from({ length: 21 }, () => create(heavy, big).then((r) => r.status)));
+    expect(statuses.filter((s) => s === 200)).toHaveLength(20);
+    expect((await create(heavy, big)).body).toEqual({ error: 'share_file_limit' });
+    expect((await create(heavy, 'A'.repeat(SHARE_TEXT_BOX_MAX))).status).toBe(200);
+    expect(await count()).toBe(before + 21);
   });
 
   it('has the database delete unopened links by itself', async () => {

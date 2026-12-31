@@ -33,7 +33,11 @@ export function createMainWindow(opts: WindowOptions): BrowserWindow {
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  // Only the microphone, for voice clips (packages/ui voice.tsx); never the camera, alone or with it.
+  win.webContents.session.setPermissionRequestHandler((_wc, perm, cb, details) => {
+    const media = perm === 'media' && 'mediaTypes' in details ? details.mediaTypes : undefined;
+    cb(media?.length === 1 && media[0] === 'audio');
+  });
   win.on('close', (e) => {
     if (opts.shouldHideOnClose()) {
       e.preventDefault();

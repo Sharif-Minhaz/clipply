@@ -47,12 +47,15 @@ const STATUS_KIND: Record<number, ApiErrorKind> = {
   409: 'conflict', 410: 'gone', 413: 'invalid_request', 422: 'invalid_request', 429: 'rate_limited',
 };
 
+/** A shared file is up to 4 MB in one request, which a slow phone connection needs more than the usual time for. */
+const SHARE_UPLOAD_MS = 120_000;
+
 export function createApiClient(options: ApiClientOptions) {
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const timeoutMs = options.timeoutMs ?? 15_000;
   const base = (): string => (typeof options.baseUrl === 'string' ? options.baseUrl : options.baseUrl()).replace(/\/+$/, '');
 
-  async function send(method: string, path: string, body: unknown, authed: boolean): Promise<Response> {
+  async function send(method: string, path: string, body: unknown, authed: boolean, ms: number): Promise<Response> {
     const token = authed ? await options.getAccessToken() : null;
     const headers: Record<string, string> = { accept: 'application/json' };
     if (token) headers.authorization = `Bearer ${token}`;
@@ -62,7 +65,7 @@ export function createApiClient(options: ApiClientOptions) {
         method,
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(ms),
       });
     } catch (error) {
       const name = (error as { name?: string }).name;
@@ -73,10 +76,10 @@ export function createApiClient(options: ApiClientOptions) {
     }
   }
 
-  async function request<S extends z.ZodType>(method: string, path: string, schema: S, body?: unknown, authed = true): Promise<z.infer<S>> {
-    let res = await send(method, path, body, authed);
+  async function request<S extends z.ZodType>(method: string, path: string, schema: S, body?: unknown, authed = true, ms = timeoutMs): Promise<z.infer<S>> {
+    let res = await send(method, path, body, authed, ms);
     if (authed && res.status === 401 && options.refreshSession && (await options.refreshSession())) {
-      res = await send(method, path, body, authed);
+      res = await send(method, path, body, authed, ms);
     }
     if (!res.ok) {
       let code = '';
@@ -144,7 +147,7 @@ export function createApiClient(options: ApiClientOptions) {
     downloadUrl: (itemId: string, chunk?: number) =>
       request('GET', `/v1/storage/download-url?itemId=${encodeURIComponent(itemId)}${chunk === undefined ? '' : `&chunk=${chunk}`}`, DownloadUrlResponse),
 
-    createShare: (body: CreateShareRequest) => request('POST', '/v1/share', CreateShareResponse, body),
+    createShare: (body: CreateShareRequest) => request('POST', '/v1/share', CreateShareResponse, body, true, SHARE_UPLOAD_MS),
   };
 }
 

@@ -18,7 +18,7 @@
 </ul>
 <p>We, our hosting providers, and anyone who gained access to our servers would see only random-looking data.</p>
 
-<p><strong>Secret links.</strong> When you share a text as a secret link, the app encrypts it with a new key that is only in the link, after the # sign. Browsers do not send that part to us. Anyone who has the link can read the text, once.</p>
+<p><strong>Secret links.</strong> When you share a text, image or file as a secret link, the app encrypts it with a new key that is only in the link, after the # sign. Browsers do not send that part to us. Anyone who has the link can open it, once. Photos are sent unchanged, with any location saved in them.</p>
 
 <h2>3. What our server can read</h2>
 <p>To sign you in and keep devices in sync, the server stores the following in readable form.</p>
@@ -28,7 +28,7 @@
   <tr><td>Each device's name, platform (for example Android), app version, public keys, approval status, and the times it was added, last seen and last synced</td><td>To show your devices, let you approve or remove them, and deliver keys only to approved devices.</td></tr>
   <tr><td>Sign-in sessions, stored only as one-way hashes of the tokens, with their expiry</td><td>To keep you signed in and detect stolen tokens.</td></tr>
   <tr><td>For each item: a random ID, revision and order numbers, whether it was deleted, when it changed, and the size of its encrypted data</td><td>To sync changes in the right order and resolve conflicts.</td></tr>
-  <tr><td>For each secret link: a one-way hash of its ID, when it ends, and the size of its encrypted text</td><td>To show the text once and delete it. We do not store who made the link.</td></tr>
+  <tr><td>For each secret link: a one-way hash of its ID, when it ends, and the size of its encrypted contents</td><td>To open it once and delete it. We do not store who made the link.</td></tr>
   <tr><td>Short-lived request counters, keyed by your account or, before sign-in and when opening a secret link, by your IP address</td><td>To prevent abuse. They expire within minutes; the count of secret links you made ends with the day.</td></tr>
 </table>
 <p>Our hosting provider also records standard request logs (IP address, time, requested path, status). The apps redact clipboard content, keys and tokens from their own logs, which stay on your device.</p>
@@ -59,7 +59,7 @@
 <h2>7. How long we keep data</h2>
 <ul>
   <li>Items are kept until you delete them. When you delete an item, its encrypted content is removed right away, and its stored file within a day. A small deletion marker, so your other devices remove it too, is kept for 30 days.</li>
-  <li>The encrypted text behind a secret link is deleted when the link is opened, or after 24 hours.</li>
+  <li>The encrypted text or file behind a secret link is deleted when the link is opened, or after 24 hours.</li>
   <li>Removed devices are deleted after 30 days. Sign-in sessions end 90 days after last use. Sync receipts are kept for 7 days. Earlier versions of device key envelopes are kept for up to a year, so a device that was offline can catch up.</li>
   <li>When you delete your account, we delete all of the above within 30 days.</li>
 </ul>

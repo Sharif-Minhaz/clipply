@@ -273,7 +273,7 @@ g circle{stroke:var(--bg);stroke-width:2}g.good circle{fill:var(--good)}g.bad ci
 .files-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:28px 0 6px}.files-heading h2{margin:0}.file-filter{font-size:13px;color:var(--dim)}.changes{white-space:nowrap}
 section{border-top:1px solid var(--line);padding:14px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;margin:6px 0}code{font:13px ui-monospace,monospace;overflow-wrap:anywhere}ul{margin:4px 0;padding-left:18px}summary{cursor:pointer;font-size:13px;margin-top:8px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}th{font-size:13px}td:first-child{white-space:nowrap}.now{width:45%}td.working{font-weight:600}td.finished,td.stopped{color:var(--dim)}
-.clash{margin-top:10px;font-size:14px}.pulse{pointer-events:none;animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}.lost #live{color:var(--bad);font-weight:600}.lost main{opacity:.55}.lost .pulse{animation:none}
+.clash{margin-top:10px;font-size:14px}.pulse{pointer-events:none;animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}.lost #live,.old #live{color:var(--bad);font-weight:600}.lost main{opacity:.55}.lost .pulse{animation:none}
 [data-tip]{cursor:pointer}[data-tip]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .timeline-tip{position:fixed;z-index:1;box-sizing:border-box;width:max-content;max-width:min(34rem,calc(100vw - 16px));padding:10px 12px;background:var(--bg);color:var(--ink);border:1px solid var(--dim);border-radius:8px;box-shadow:0 4px 18px #0004}
 .timeline-tip pre{margin:0 0 10px;max-height:min(16rem,45vh);overflow:auto;user-select:text}.tip-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tip-actions button{font:inherit;font-size:13px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:3px 8px;cursor:pointer}.tip-actions button:hover{border-color:var(--dim)}`;
@@ -439,7 +439,7 @@ function open() {
     es = new EventSource("/events?s=" + encodeURIComponent(pick.value));
     es.onopen = () => {
         live.textContent = "live";
-        document.body.classList.remove("lost");
+        document.body.classList.remove("lost", "old");
     };
     es.onerror = () => {
         if (document.body.classList.contains("lost")) return;
@@ -453,6 +453,10 @@ function open() {
             pick.innerHTML = data.sessions;
             pick.value = previous;
             if (pick.selectedIndex < 0) pick.selectedIndex = 0;
+        }
+        if (data.old) {
+            document.body.classList.add("old");
+            live.textContent = "agentforge was updated, but this page still runs the old version and can miss things. Stop .agentforge/trace in its terminal, start it again, then reload this page";
         }
         if (data.html !== undefined) render(data);
     };
@@ -577,6 +581,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'` });
     res.end(page("", `<script nonce="${nonce}">${SCRIPT}</script>`));
 });
+const source = () => { try { return fs.readFileSync(process.argv[1], "utf8"); } catch { return ""; } }, started = source(); // sync can replace this file while it runs
 function push(c) {
     try {
         if (c.follows) c.log = newest(c.log);
@@ -585,8 +590,9 @@ function push(c) {
             send.html = c.last = html;
             send.session = c.session = session;
         }
+        if (c.tick % 10 === 0 && source() !== started) send.old = true;
         if (c.tick++ % 10 === 0) send.sessions = `<option value="">newest, follows by itself</option>` + sessions().slice(0, 20).map((f) => [f, title(f)]).filter(([, t]) => t).map(([f, t]) => `<option value="${esc(basename(f, ".jsonl"))}">${esc(t)}</option>`).join("");
-        if (send.html || send.sessions) c.res.write(`data: ${JSON.stringify(send)}\n\n`);
+        if (send.html || send.sessions || send.old) c.res.write(`data: ${JSON.stringify(send)}\n\n`);
     } catch (e) { console.error(`could not read the log: ${e.message}`); }
 }
 setInterval(() => clients.forEach(push), 1000);

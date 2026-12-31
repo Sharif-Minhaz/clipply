@@ -8,7 +8,7 @@ import { createKeyring, fromUtf8, generateDeviceKeys, unpad, type Keyring } from
 import { migrate } from '@clipply/database';
 import { openTestDb } from '@clipply/database/testing';
 import { createLogger } from '@clipply/logger';
-import { MAX_SHARE_BYTES } from '@clipply/shared-schemas';
+import { MAX_SHARE_BYTES, MAX_SHARE_FILE_BYTES } from '@clipply/shared-schemas';
 import { AccountController, ClipLibrary, type AccountDeps, type StoredSession } from '@clipply/sync-engine';
 
 import { createApp } from '../src/app';
@@ -172,7 +172,7 @@ describe('bad input', () => {
 
   it('refuses broken and oversized content, and stores nothing for it', async () => {
     const before = await stored();
-    const bad = [undefined, null, '', 7, ['AAAA'], { $ne: null }, 'not base64!', 'AA+/', 'AAA=', 'A'.repeat(MAX_SHARE_BYTES * 2)];
+    const bad = [undefined, null, '', 7, ['AAAA'], { $ne: null }, 'not base64!', 'AA+/', 'AAA=', 'A'.repeat(Math.ceil(MAX_SHARE_FILE_BYTES * 1.39))];
     for (const box of bad) expect((await post(sender, { box })).status, JSON.stringify(box)?.slice(0, 40)).toBe(400);
     expect(await stored()).toBe(before);
   });
@@ -372,11 +372,9 @@ describe('from the app to a browser', () => {
     expect(await shared({ type: 'html', html: '<p>Hello <b>bold</b> &amp; <a href="https://hidden.example">link</a></p>' })).toBe('Hello bold & link');
   });
 
-  it('refuses images, files and unknown clips, and sends nothing', async () => {
-    const image = await app.clip({ type: 'image', mime: 'image/png', data: new Uint8Array([1, 2, 3]) });
-    const file = await app.clip({ type: 'file', mime: 'text/plain', name: 'notes.txt', data: new TextEncoder().encode('a text file is still a file') });
+  it('refuses unknown clips, and sends nothing', async () => {
     const before = [await stored(), asked('/v1/share')];
-    for (const id of [image, file, randomUUID()]) await expect(app.account.shareClip(id)).rejects.toThrow();
+    await expect(app.account.shareClip(randomUUID())).rejects.toThrow();
     expect([await stored(), asked('/v1/share')]).toEqual(before);
   });
 
