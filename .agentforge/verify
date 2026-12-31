@@ -7,7 +7,7 @@
 #   .agentforge/verify report     where did the time go?
 # It skips work that already passed on identical files, lets only one run happen
 # at a time, stops hung commands, and prints failures only.
-version=0.16.0
+version=0.17.0
 set -uo pipefail
 row() {   # a tier from verify.conf on stdin: "<limit>|<command>". 1: not set up. 2: a line that would check nothing, or not what you think
   local rows limit cmd

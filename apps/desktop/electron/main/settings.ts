@@ -28,7 +28,11 @@ export const Settings = z.object({
 });
 export type Settings = z.infer<typeof Settings>;
 
-export const SettingsPatch = Settings.partial().strict();
+/** The fields without their defaults: `Settings.partial()` fills in every default, so each patch would reset all other settings. */
+type PatchShape = { [K in keyof typeof Settings.shape]: ReturnType<(typeof Settings.shape)[K]['unwrap']> };
+const patchShape = Object.fromEntries(Object.entries(Settings.shape).map(([key, field]) => [key, field.unwrap()])) as PatchShape;
+
+export const SettingsPatch = z.object(patchShape).partial().strict();
 export type SettingsPatch = z.infer<typeof SettingsPatch>;
 
 const KEY = 'settings';

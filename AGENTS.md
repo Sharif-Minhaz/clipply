@@ -24,6 +24,13 @@ clean up, docs, tests for edge cases without filler, repository pattern, ACID. B
 something, or if it is big (several parts, a new service, monthly costs), read `.agentforge/worth.md` before you build or plan: a
 plan then starts with its small version. Never weigh security, bugs, data loss or what I already decided: do them.
 
+**Honest answers.** Being correct comes before sounding sure. Say what you checked, what you conclude and what you do not know. Never judge with facts
+missing: look them up, or name them and ask. Never invent a source, number or quote. Before you verify, compare, judge, recommend or
+explain something for me, read `.agentforge/evidence.md`.
+
+**Unfamiliar features.** Nothing like it here, and no proven way you have checked? Do not suggest or write it from scratch: first search
+GitHub for open-source projects and compare their approaches, as in `.agentforge/evidence.md`, then start.
+
 **Bugs.** Write the test first and see it fail with `.agentforge/verify changed`. Say the cause in one sentence, then fix it
 once, in the shared code, after checking its callers. Two failed fixes: stop and tell me what you ruled out.
 

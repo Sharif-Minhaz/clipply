@@ -420,15 +420,16 @@ describe('DesktopCore + IPC', () => {
     };
     const writes: ClipboardWrite[] = [];
     const opened: string[] = [];
+    const applyAutostart = vi.fn();
     const core = new DesktopCore({
       db, library, provider: prov, log,
       writeClipboard: async (w) => void writes.push(w),
       openExternal: async (u) => void opened.push(u),
-      applyScreenshots: vi.fn(), applyAutostart: vi.fn(), ...(activeApp ? { activeApp } : {}), ...(chooseSavePath ? { chooseSavePath } : {}),
+      applyScreenshots: vi.fn(), applyAutostart, ...(activeApp ? { activeApp } : {}), ...(chooseSavePath ? { chooseSavePath } : {}),
       decodeImage: (data) => (data[0] === 0x89 ? { pixels: data, thumb: Uint8Array.of(7) } : null),
     });
     await core.start();
-    return { db, core, library, prov, writes, opened, emit: (i: CaptureInput) => onChange(i) };
+    return { db, core, library, prov, writes, opened, applyAutostart, emit: (i: CaptureInput) => onChange(i) };
   }
 
   it('keeps formatting only when the setting is on, and copies both versions back', async () => {
@@ -448,6 +449,21 @@ describe('DesktopCore + IPC', () => {
     await core.updateSettings({ keepFormatting: false });
     emit({ type: 'html', html: '<i>only html</i>' });
     await vi.waitFor(() => expect(library.list({ kinds: ['html'] })).toHaveLength(2));
+  });
+
+  it('changes only the setting it was given, also after a restart', async () => {
+    const { core, db, library, applyAutostart } = await setup();
+    const retention = vi.spyOn(library, 'applyRetention');
+    await core.updateSettings({ launchAtLogin: true });
+    await core.updateSettings({ censorScreenshots: false });
+    await core.updateSettings({ retentionDays: 0 });
+    await core.updateSettings({ linkPreviews: false });
+    const expected = { ...Settings.parse({}), launchAtLogin: true, censorScreenshots: false, retentionDays: 0, linkPreviews: false };
+    expect(core.settings).toEqual(expected);
+    expect(await loadSettings(kvRepo(db))).toEqual(expected);
+    // A reset "Start when I log in" would remove the autostart entry, a reset "Forever" would delete old clips.
+    expect(applyAutostart.mock.calls).toEqual([[true]]);
+    expect(retention).not.toHaveBeenCalled();
   });
 
   it('skips copies made in an excluded app', async () => {

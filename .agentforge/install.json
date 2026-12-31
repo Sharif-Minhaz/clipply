@@ -1,6 +1,6 @@
 {
   "written": {
-    ".agentforge/verify": "5526837d78ed5d7c",
+    ".agentforge/verify": "bd4dbaaacb1be90a",
     ".agentforge/changed": "d981644518be1f47",
     ".agentforge/map": "2908539f0083d8be",
     ".agentforge/principles.md": "556529208c3f124f",
@@ -13,8 +13,9 @@
     ".agentforge/commits.md": "134a56664332eac9",
     ".agentforge/trace": "db954933aa742de6",
     ".agentforge/NOTICE": "8aa08b7bcc3fafb5",
-    "AGENTS.md": "36e7320e27161661",
-    "CLAUDE.md": "3e9ad20676675d9d"
+    "AGENTS.md": "365201d64109e078",
+    "CLAUDE.md": "3e9ad20676675d9d",
+    ".agentforge/evidence.md": "ab55b668fd0a75dc"
   },
   "agents": [
     "claude"
