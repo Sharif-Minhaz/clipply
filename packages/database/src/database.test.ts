@@ -83,6 +83,8 @@ describe.each([
     const dead = await items.get('a');
     expect(dead).toMatchObject({ deleted: true, body: null, updatedAt: 5 });
     expect(dead!.meta.length + dead!.dek.length).toBe(0);
+    await items.setRevision('a', 3, 9);
+    expect(await items.get('a')).toMatchObject({ deleted: true, rev: 3, seq: 9 });
     await items.purge('a');
     expect(await items.get('a')).toBeNull();
   });

@@ -13,11 +13,43 @@ base_ref() {
   done
   printf '%s\n' "$head"
 }
+# Vitest in a workspace (npm, pnpm, Yarn, Bun): every package has settings of its own, so its tests run in its folder. Prints those folders.
+# 1: no such workspace, or the root has settings for all. 3: a package tests with something else, which would be left out without a word.
+packages() {
+  git ls-files -zco --exclude-standard -- '*package.json' | node -e '
+    const fs = require("node:fs"), { dirname } = require("node:path");
+    const json = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")) ?? {}; } catch { return {}; } };
+    if (!json("package.json").workspaces && !fs.existsSync("pnpm-workspace.yaml") || fs.readdirSync(".").some((f) => /^vite(st)?\.(config|workspace)\./.test(f))) process.exit(1);
+    const files = fs.readFileSync(0, "utf8").split("\0").filter((f) => /\/package\.json$/.test(f) && fs.existsSync(f));
+    const tested = files.map((f) => [dirname(f), json(f).scripts?.test]).filter(([, test]) => test && !/no test specified/.test(test));
+    const other = tested.filter(([, test]) => !/^vitest( run)?( --passWithNoTests)?$/.test(test.trim()));
+    if (!tested.length || other.length === tested.length) process.exit(1);
+    console.log(tested.filter((t) => !other.includes(t)).map(([dir]) => dir).join("\n"));
+    if (other.length) { console.error(`Not only Vitest: ${other.map(([dir, test]) => `${dir} runs "${test}"`).join(", ")}`); process.exit(3); }'
+}
+vitest_in() (   # <folder> <arguments>: with the Vitest that this package has
+  cd "$1" || exit 1; shift; up=$PWD
+  while [ ! -x "$up/node_modules/.bin/vitest" ]; do
+    [ "$up" != / ] || exec npx vitest run "$@"
+    up=$(dirname "$up")
+  done
+  exec "$up/node_modules/.bin/vitest" run "$@"
+)
+NONE='no test files are affected|no test files found|no tests found|(^|[^0-9])0 test(s| files) (ran|matched)'
+in_packages() {   # <arguments>, for each of $dirs until one fails. 3: nowhere was a test to run
+  local dir some="" part; part=$(mktemp)
+  while IFS= read -r dir; do
+    echo "== $dir"; vitest_in "$dir" "$@" --passWithNoTests </dev/null 2>&1 | tee "$part"
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { rm -f "$part"; return 1; }
+    grep -qiE "$NONE" "$part" || some=1
+  done <<<"$dirs"
+  rm -f "$part"; [ -n "$some" ] || return 3
+}
 runner="${1:?usage: changed bun|vitest|jest}"
-if [ "$runner" = --base ]; then
-  base_ref
-  exit $?
-fi
+case "$runner" in
+  --base) base_ref; exit $? ;;
+  --packages) packages; exit $? ;;
+esac
 case "$runner" in
   bun) tool=bun ;;
   vitest|jest) tool=npx ;;
@@ -26,6 +58,16 @@ esac
 command -v "$tool" >/dev/null 2>&1 || { echo "Missing required tool: $tool. Install it and run agentforge doctor."; exit 127; }
 if [ -n "${2:-}" ]; then   # a helper checks its own part while others are still writing theirs
   [ -e "$2" ] || { echo "No such file or folder: $2"; exit 2; }
+  if [ "$runner" = vitest ]; then
+    only=${2#"$PWD"/}; only=${only#./}; only=${only%/}; dirs=$(packages 2>/dev/null); found=$?
+    if [ $found -ne 1 ]; then
+      own=$(while IFS= read -r dir; do case "$only/" in "$dir"/*) echo "$dir";; esac; done <<<"$dirs" | awk '{print length, $0}' | sort -rn | head -1 | cut -d' ' -f2-)
+      if [ -n "$own" ]; then rest=${only#"$own"}; vitest_in "$own" ${rest:+"${rest#/}"}; exit $?; fi
+      [ $found -eq 0 ] || { packages >/dev/null; echo "Check one package that uses Vitest, or run: .agentforge/verify task"; exit 2; }
+      dirs=$(while IFS= read -r dir; do case "$dir" in "$only"/*) echo "$dir";; esac; done <<<"$dirs")
+      if [ -n "$dirs" ]; then in_packages; rc=$?; [ $rc -ne 3 ] || { echo "No test files found in $only"; exit 1; }; exit $rc; fi
+    fi
+  fi
   case "$runner" in bun) exec bun test "$2";; vitest) exec npx vitest run "$2";; jest) exec npx jest "$2";; esac
 fi
 base=$(base_ref) || { echo "Cannot resolve the base for changed tests."; exit 3; }
@@ -44,14 +86,19 @@ fi
 if [ "$runner" = bun ] && ! bun test --help 2>&1 | grep -q -- '--changed'; then
   echo "Bun does not support --changed on this machine. Running all unit tests instead."; exit 3
 fi
+if [ "$runner" = vitest ]; then dirs=$(packages); found=$?; [ $found -ne 3 ] || { echo "Running all unit tests instead."; exit 3; }; fi
+if [ "${found:-1}" -eq 0 ]; then   # the packages you edited first: most mistakes show there, without waiting for the others
+  edited=$({ GIT_INDEX_FILE="$mine" git diff --name-only "$base" --; git ls-files -o --exclude-standard; })
+  dirs=$(while IFS= read -r dir; do case $'\n'"$edited" in *$'\n'"$dir"/*) echo "0 $dir";; *) echo "1 $dir";; esac; done <<<"$dirs" | sort -s -k1,1 | cut -d' ' -f2-)
+fi
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.autoRefreshIndex GIT_CONFIG_VALUE_0=false   # the runners ask Git too
 case "$runner" in
   bun)    bun test --changed="$base" --bail --parallel=2 ;;
-  vitest) npx vitest run --changed "$base" --passWithNoTests --bail=1 --maxWorkers=2 ;;
+  vitest) if [ $found -eq 0 ]; then in_packages --changed "$base" --bail=1 --maxWorkers=2; else npx vitest run --changed "$base" --passWithNoTests --bail=1 --maxWorkers=2; fi ;;
   jest)   npx jest --changedSince="$base" --passWithNoTests --bail --maxWorkers=2 ;;
   *)      echo "unknown runner: $runner"; exit 2 ;;
 esac 2>&1 | tee "$out"; rc=${PIPESTATUS[0]}
-if [ "$rc" -eq 0 ] && grep -qiE 'no test files are affected|no test files found|no tests found|(^|[^0-9])0 test(s| files) (ran|matched)' "$out"; then
+if [ "$rc" -eq 3 ] || { [ "$rc" -eq 0 ] && [ "${found:-1}" -ne 0 ] && grep -qiE "$NONE" "$out"; }; then
   echo "No affected tests were selected. Running all unit tests instead."
   exit 3
 fi

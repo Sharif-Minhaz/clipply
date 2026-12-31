@@ -3,7 +3,7 @@ import { open, rm, type FileHandle } from 'node:fs/promises';
 import { fromUtf8 } from '@clipply/crypto';
 import { kvRepo, type SqlDb } from '@clipply/database';
 import type { Logger } from '@clipply/logger';
-import { ClipLibrary, ContentTooLargeError, htmlToText, saveFileName, type CaptureInput, type LinkPreview, type ManualInput } from '@clipply/sync-engine';
+import { ClipLibrary, ContentTooLargeError, htmlToText, isTrashed, saveFileName, type CaptureInput, type LinkPreview, type ManualInput } from '@clipply/sync-engine';
 
 import type { ClipboardProvider, DecodedImage } from './clipboard/provider';
 import { loadSettings, saveSettings, type Settings, type SettingsPatch } from './settings';
@@ -161,7 +161,8 @@ export class DesktopCore {
     if (!q) return null;
     while (q.at < q.ids.length) {
       const id = q.ids[q.at++]!;
-      if (!this.deps.library.get(id)) continue;
+      const view = this.deps.library.get(id);
+      if (!view || isTrashed(view.meta)) continue;
       if (q.at >= q.ids.length) this.queue = null;
       const text = await this.deps.library.plainText(id);
       await this.writeOwn({ text }, this.deps.writeUnfocused ? () => this.deps.writeUnfocused!(text) : undefined);

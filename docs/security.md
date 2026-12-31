@@ -139,6 +139,7 @@ On start, then at most once a day on focus, each app sends one anonymous `GET ht
 
 ## Known limitations
 - **Clips that delete themselves:** the time is encrypted, so the server cannot act on it. The first of your devices that is running Clipply deletes the clip everywhere; until then its ciphertext stays on the server. Lists hide it at once on every device. A device on a version from before this feature ignores the time, and drops it if it edits the clip. The system clipboard and other apps keep what was already pasted.
+- **Trash:** a deleted clip stays for 7 days, encrypted like every other clip, on your devices and the server. Use "Delete for good" in the trash for something secret. The server cannot tell what is in the trash, so a device running Clipply has to do the final delete.
 - Malware running as you on an unlocked device can read what you can read.
 - The metadata in [the table above](#what-the-server-sees) is visible to the server and its hosts.
 - The server can withhold changes or replay an older item version; it cannot read or forge content.

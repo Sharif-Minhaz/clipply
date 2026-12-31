@@ -54,8 +54,8 @@ export interface Removal {
 /** The platform client plus what this layer adds for the UI. */
 export interface UiClient extends ClipplyClient {
   /**
-   * Hides these clips now and deletes them after a moment, or once the app is left (`flushRemovals`); until then
-   * nothing is deleted or synced, so `undoRemove` brings back exactly what was there. A further delete joins those waiting.
+   * Hides these clips now and moves them to the trash after a moment, or once the app is left (`flushRemovals`);
+   * until then nothing is changed or synced, so `undoRemove` brings back exactly what was there. A further delete joins those waiting.
    */
   removeWithUndo(ids: readonly string[]): void;
   /** Also closes the message about a failed delete. */
@@ -179,6 +179,9 @@ export function optimistic(inner: ClipplyClient): UiClient {
     editText: (id, text) => inner.editText(id, text),
     storage: () => inner.storage(),
     clear: (kinds) => inner.clear(kinds),
+    restore: (ids) => inner.restore(ids),
+    removeForGood: (ids) => inner.removeForGood(ids),
+    emptyTrash: () => inner.emptyTrash(),
 
     subscribe(onChange) {
       listeners.add(onChange);

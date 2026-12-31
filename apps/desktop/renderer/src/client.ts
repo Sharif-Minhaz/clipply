@@ -28,4 +28,7 @@ export const desktopClient: ClipplyClient = {
   remove: (ids) => window.clipply.remove(ids),
   storage: () => window.clipply.storage(),
   clear: (kinds) => window.clipply.clear(kinds),
+  restore: (ids) => window.clipply.restore(ids),
+  removeForGood: (ids) => window.clipply.removeForGood(ids),
+  emptyTrash: () => window.clipply.emptyTrash(),
 };

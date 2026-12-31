@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { Star, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Star } from 'lucide-react';
 import type { ClipView } from '@clipply/sync-engine';
 
 import { useClipply, type ClipplyClient } from './client';
 import { isFavorite, KIND_LABEL } from './components';
+import { FullDialog } from './fullDialog';
 import { busyClick, useThumbUrl } from './hooks';
 import { buttonClass } from './settings';
 import { groupSimilarImages, markImage, type ImageMark } from './similarImages';
@@ -61,7 +62,7 @@ export function SimilarPanel({ mark = markImage }: { mark?: typeof markImage }) 
   };
   const done = (removed: number): void => {
     setGroups(null);
-    if (removed > 0) setNote(`Deleted ${removed} clip${removed === 1 ? '' : 's'}.`);
+    if (removed > 0) setNote(`Moved ${removed} clip${removed === 1 ? '' : 's'} to the trash.`);
   };
 
   return (
@@ -85,21 +86,11 @@ function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClo
   const [groups, setGroups] = useState(found);
   const [error, setError] = useState<string | null>(null);
   const removed = useRef(0);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const open = useRef(true);
   const close = (): void => {
     open.current = false;
     onClose(removed.current);
   };
-
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   /**
    * Optimistic, like every delete: the groups leave now (and the list hides their clips), the deletes run
@@ -129,39 +120,33 @@ function SimilarDialog({ groups: found, onClose }: { groups: ClipView[][]; onClo
   const total = groups.flatMap(extras).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex bg-black/70 sm:items-center sm:justify-center sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div role="dialog" aria-modal="true" aria-label="Similar clips" className="flex h-full w-full flex-col bg-surface pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:h-[min(85vh,52rem)] sm:max-w-3xl sm:overflow-hidden sm:rounded-2xl sm:pt-0 sm:pb-0 sm:shadow-float sm:ring-1 sm:ring-line">
-        <header className="flex items-center gap-2 border-b border-line py-2 pr-3 pl-1">
-          <button ref={closeRef} type="button" aria-label="Close" onClick={close} className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-ink/6 hover:text-ink"><X aria-hidden className="size-5" /></button>
-          <p className="min-w-0 flex-1 truncate text-base font-medium text-ink">Similar clips ({groups.length} group{groups.length === 1 ? '' : 's'})</p>
-        </header>
-        {error && <p role="alert" className="px-4 py-2 text-sm text-danger">{error}</p>}
-        <ul className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-          {groups.map((g) => {
-            const n = extras(g).length;
-            return (
-              <li key={g[0]!.id} className="space-y-2 rounded-2xl border border-line bg-raised p-3">
-                <ul className="grid gap-2 sm:grid-cols-2">
-                  {g.map((v, i) => <SimilarItem key={v.id} item={v} keep={i === 0 || isFavorite(v.meta)} />)}
-                </ul>
-                <div className="flex justify-end">
-                  <button type="button" onClick={() => drop([g])} className={buttonClass.danger}>Delete {n} other{n === 1 ? '' : 's'}</button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        <footer className="flex justify-end border-t border-line p-3 *:max-sm:flex-1">
-          <button
-            type="button"
-            onClick={() => window.confirm(`Delete ${total} clip${total === 1 ? '' : 's'} and keep one of each group? This also removes them from your other devices and cannot be undone.`) && drop(groups)}
-            className={buttonClass.danger}
-          >
-            Keep one of each, delete {total}
-          </button>
-        </footer>
-      </div>
-    </div>
+    <FullDialog label="Similar clips" title={`Similar clips (${groups.length} group${groups.length === 1 ? '' : 's'})`} onClose={close}>
+      {error && <p role="alert" className="px-4 py-2 text-sm text-danger">{error}</p>}
+      <ul className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
+        {groups.map((g) => {
+          const n = extras(g).length;
+          return (
+            <li key={g[0]!.id} className="space-y-2 rounded-2xl border border-line bg-raised p-3">
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {g.map((v, i) => <SimilarItem key={v.id} item={v} keep={i === 0 || isFavorite(v.meta)} />)}
+              </ul>
+              <div className="flex justify-end">
+                <button type="button" onClick={() => drop([g])} className={buttonClass.danger}>Delete {n} other{n === 1 ? '' : 's'}</button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <footer className="flex justify-end border-t border-line p-3 *:max-sm:flex-1">
+        <button
+          type="button"
+          onClick={() => window.confirm(`Move ${total} clip${total === 1 ? '' : 's'} to the trash and keep one of each group? They also leave your other devices.`) && drop(groups)}
+          className={buttonClass.danger}
+        >
+          Keep one of each, delete {total}
+        </button>
+      </footer>
+    </FullDialog>
   );
 }
 

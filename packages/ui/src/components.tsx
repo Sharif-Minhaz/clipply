@@ -133,7 +133,7 @@ interface CardProps {
 }
 
 /** Blur laid over an image thumbnail; the image itself is untouched and clicks pass through to the card. */
-function CensorOverlay() {
+export function CensorOverlay() {
   return (
     // Light enough to tell images apart by shape and colour, too strong to read text in them.
     <span aria-hidden data-censor className="pointer-events-none absolute inset-0 rounded-[inherit] backdrop-blur-[7px]">
@@ -143,7 +143,7 @@ function CensorOverlay() {
 }
 
 /** Whether a censored thumbnail is blurred, and the eye button that shows it until the list is left (null when nothing is censored). */
-function useCensor(censored: boolean): { blurred: boolean; eye: ReactNode } {
+export function useCensor(censored: boolean): { blurred: boolean; eye: ReactNode } {
   const [shown, setShown] = useState(false);
   return {
     blurred: censored && !shown,
@@ -639,27 +639,33 @@ export function ClipList(props: {
           ))}
         </ul>
       )}
-      {pages > 1 && (
-        <nav aria-label="Pages" className="flex flex-wrap items-center justify-center gap-2 pt-2 text-sm text-muted">
-          <button type="button" disabled={page === 0} onClick={() => goTo(page - 1)} className="flex items-center gap-1 rounded-lg bg-raised py-1.5 pr-3.5 pl-2.5 font-medium ring-1 ring-line hover:text-ink disabled:opacity-40">
-            <ChevronLeft aria-hidden className="size-4" /> Previous
-          </button>
-          <span aria-live="polite" className="px-1 tabular-nums">
-            {page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} of {total}
-          </span>
-          <button type="button" disabled={page >= pages - 1} onClick={() => goTo(page + 1)} className="flex items-center gap-1 rounded-lg bg-raised py-1.5 pr-2.5 pl-3.5 font-medium ring-1 ring-line hover:text-ink disabled:opacity-40">
-            Next <ChevronRight aria-hidden className="size-4" />
-          </button>
-        </nav>
-      )}
+      <Pager page={page} pageSize={pageSize} total={total} onPage={goTo} />
     </div>
+  );
+}
+
+/** Previous and next under a list; nothing while everything fits on one page. */
+export function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (page: number) => void }) {
+  if (total <= pageSize) return null;
+  return (
+    <nav aria-label="Pages" className="flex flex-wrap items-center justify-center gap-2 pt-2 text-sm text-muted">
+      <button type="button" disabled={page === 0} onClick={() => onPage(page - 1)} className="flex items-center gap-1 rounded-lg bg-raised py-1.5 pr-3.5 pl-2.5 font-medium ring-1 ring-line hover:text-ink disabled:opacity-40">
+        <ChevronLeft aria-hidden className="size-4" /> Previous
+      </button>
+      <span aria-live="polite" className="px-1 tabular-nums">
+        {page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} of {total}
+      </span>
+      <button type="button" disabled={(page + 1) * pageSize >= total} onClick={() => onPage(page + 1)} className="flex items-center gap-1 rounded-lg bg-raised py-1.5 pr-2.5 pl-3.5 font-medium ring-1 ring-line hover:text-ink disabled:opacity-40">
+        Next <ChevronRight aria-hidden className="size-4" />
+      </button>
+    </nav>
   );
 }
 
 /**
  * One gallery tile: the image thumbnail, or a file's icon, name and size, with copy (images), download,
- * favorite and delete. Delete is the same library removal as the list, so the clip also leaves the
- * Clipboard tab and the deletion syncs to other devices. Clicking the preview opens the viewer.
+ * favorite and delete. Delete is the same as in the list, so the clip also leaves the Clipboard tab and
+ * goes to the trash on every device. Clicking the preview opens the viewer.
  */
 export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect, censor }: CardProps) {
   const client = useClipply();

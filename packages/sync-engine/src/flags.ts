@@ -18,6 +18,8 @@ export interface ListFilter {
   favorite?: boolean;
   /** Only snippets, or only the rest; both when left out. */
   snippet?: boolean;
+  /** Only what is in the trash; otherwise the trash is left out. */
+  trashed?: boolean;
   /** Copied on one of these devices, or on none of them. A device has a new id after every reinstall. */
   devices?: readonly string[];
   notDevices?: readonly string[];
@@ -56,11 +58,33 @@ export function withFlags(meta: ItemMeta, flags: ClipFlags): ItemMeta {
   return next;
 }
 
-export const isExpired = (meta: ItemMeta, now: number): boolean => meta.expiresAt !== undefined && meta.expiresAt <= now;
+/** How long a deleted clip can still be restored. */
+export const TRASH_MS = 7 * 86_400_000;
+
+export const isTrashed = (meta: ItemMeta): boolean => meta.trashedAt !== undefined;
+
+/**
+ * `meta` deleted at `now`, and back again. When two devices changed a clip at once, the later of `trashedAt` and
+ * `createdAt` tells whether it is in the trash, so each is set after the other even if a device's clock is behind.
+ */
+export const intoTrash = (meta: ItemMeta, now: number): ItemMeta => ({ ...meta, trashedAt: Math.max(now, meta.createdAt) });
+
+/** At the top of history: with its old date, the cleanup of old clips could delete it again right away. */
+export function outOfTrash({ trashedAt, ...meta }: ItemMeta, now: number): ItemMeta {
+  return { ...meta, createdAt: trashedAt === undefined ? now : Math.max(now, trashedAt + 1) };
+}
+
+/** When the clip deletes itself for good: at the time set for it, or when its days in the trash are over. */
+export function deletesAt({ expiresAt, trashedAt }: ItemMeta): number | undefined {
+  if (trashedAt === undefined) return expiresAt;
+  return Math.min(expiresAt ?? Infinity, trashedAt + TRASH_MS);
+}
+
+export const isExpired = (meta: ItemMeta, now: number): boolean => (deletesAt(meta) ?? Infinity) <= now;
 
 /** Whether a clip belongs in the list, by everything except the search text. */
 export function matchesFilter(meta: ItemMeta, f: ListFilter, now: number): boolean {
-  if (isExpired(meta, now)) return false;
+  if (isExpired(meta, now) || isTrashed(meta) !== !!f.trashed) return false;
   if (f.kinds && !f.kinds.includes(meta.kind)) return false;
   if (f.pinned !== undefined && meta.pinned !== f.pinned) return false;
   if (f.favorite !== undefined && (meta.favorite || meta.pinned) !== f.favorite) return false;

@@ -214,6 +214,11 @@ export function itemRepo(db: SqlDb) {
       );
     },
 
+    /** The server's revision of an item, for the next push to build on. A tombstone has no ciphertext left to `put` back. */
+    async setRevision(id: string, rev: number, seq: number): Promise<void> {
+      await db.run('UPDATE items SET rev = ?, seq = ? WHERE id = ?', [rev, seq, id]);
+    },
+
     /** Deletes every row, tombstones included (local only: nothing is queued for sync). */
     async deleteAll(): Promise<void> {
       await db.run('DELETE FROM items');

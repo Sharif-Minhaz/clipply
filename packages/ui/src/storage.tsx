@@ -10,22 +10,28 @@ import { busyClick } from './hooks';
 
 const LABEL: Record<ClipKind, string> = { text: 'Text', url: 'Links', html: 'Rich text', code: 'Code', image: 'Images', file: 'Files' };
 
-/** Local history usage by kind, with clearing (favorites are always kept). */
-export function StoragePanel() {
+/** What history and the trash hold, kept current; null until known. */
+export function useStorageStats(): StorageStats | null {
   const client = useClipply();
   const [stats, setStats] = useState<StorageStats | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-
   useEffect(() => {
     const load = (): void => void client.storage().then(setStats, () => {});
     load();
     return client.subscribe(load);
   }, [client]);
+  return stats;
+}
+
+/** Local history usage by kind, with clearing (favorites are always kept). */
+export function StoragePanel() {
+  const client = useClipply();
+  const stats = useStorageStats();
+  const [note, setNote] = useState<string | null>(null);
 
   const clear = (kinds: ClipKind[] | undefined, what: string): void => {
-    if (!window.confirm(`Delete ${what}, except favorites? This also removes them from your other devices and cannot be undone.`)) return;
+    if (!window.confirm(`Move ${what}, except favorites, to the trash? It also leaves your other devices. Emptying the trash frees the space at once.`)) return;
     setNote(null);
-    client.clear(kinds).then((n) => setNote(`Deleted ${n} item${n === 1 ? '' : 's'}.`), (e: unknown) => setNote(friendlyError(e)));
+    client.clear(kinds).then((n) => setNote(`Moved ${n} item${n === 1 ? '' : 's'} to the trash.`), (e: unknown) => setNote(friendlyError(e)));
   };
 
   if (!stats) return null;

@@ -77,9 +77,12 @@ async function applyOne(
   const current = await store.c.items.findOne({ _id }, { session });
 
   if (op.type === 'delete') {
-    // Delete wins and is idempotent. A tombstone is written even for ids never seen, so an upsert
-    // still in flight from another device cannot resurrect the item afterwards.
+    // Idempotent. A tombstone is written even for ids never seen, so an upsert still in flight from
+    // another device cannot resurrect the item afterwards.
     if (current?.deleted) return { opId: op.opId, status: 'applied', rev: current.rev, seq: current.seq };
+    if (current && op.baseRev !== undefined && current.rev !== op.baseRev) {
+      return { opId: op.opId, status: 'conflict', current: toServerItem(current) };
+    }
     const seq = await nextSeq(store, session, userId);
     const rev = (current?.rev ?? 0) + 1;
     await store.c.items.updateOne(

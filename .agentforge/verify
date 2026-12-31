@@ -7,7 +7,7 @@
 #   .agentforge/verify report     where did the time go?
 # It skips work that already passed on identical files, lets only one run happen
 # at a time, stops hung commands, and prints failures only.
-version=0.12.0
+version=0.14.0
 set -uo pipefail
 row() {   # a tier from verify.conf on stdin: "<limit>|<command>". 1: not set up. 2: a line that would check nothing, or not what you think
   local rows limit cmd
@@ -171,9 +171,11 @@ if known; then
 fi
 save_result pending || exit 1         # interrupted checks and failed reruns cannot leave an older pass usable
 s=$(date +%s%3N)
-timeout -k 5 "$limit" env ${base:+"CHANGED_BASE=$base"} bash -c "$cmd" >"$log" 2>&1 9>&- </dev/null & check=$!
-trap 'kill "$check" 2>/dev/null; wait "$check"; exit 130' INT TERM HUP   # Ctrl-C ends the check too, not only this script
+# Written beside the log and moved there in one piece: somebody may still read what the same check said before.
+timeout -k 5 "$limit" env ${base:+"CHANGED_BASE=$base"} bash -c "$cmd" >"$log.$$" 2>&1 9>&- </dev/null & check=$!
+trap 'kill "$check" 2>/dev/null; wait "$check"; rm -f "$log.$$"; exit 130' INT TERM HUP   # Ctrl-C ends the check too, not only this script
 wait "$check"; rc=$?; trap - INT TERM HUP
+mv -f "$log.$$" "$log" || exit 1
 ms=$(( $(date +%s%3N) - s ))
 if [ $rc -eq 0 ]; then
   now=$(tree); outcome=passed; also=""

@@ -7,7 +7,7 @@ import { CHUNK_BYTES, MAX_CONTENT_BYTES, MAX_FILE_BYTES, type ClipKind, type Enc
 
 import { chunkCount, type ChunkStore } from './chunks';
 import { classifyText, normalizeText, uuidv7 } from './content';
-import { isExpired, matchesFilter, TEXT_KINDS, withFlags, type ClipFlags, type ListFilter } from './flags';
+import { intoTrash, isExpired, isTrashed, matchesFilter, outOfTrash, TEXT_KINDS, withFlags, type ClipFlags, type ListFilter } from './flags';
 import { htmlToText } from './html';
 import { groupSimilarTexts, type TextEntry } from './similar';
 
@@ -59,6 +59,8 @@ export interface StorageStats {
   /** Pinned or favorite: never removed by retention or clearing. */
   kept: number;
   byKind: Partial<Record<ClipKind, { count: number; bytes: number }>>;
+  /** Deleted clips that can still be restored; not part of the numbers above. */
+  trash: { count: number; bytes: number };
 }
 
 /** One page of matches plus how many match in total. */
@@ -134,6 +136,14 @@ const FIRST_PAGE = 100;
 const FETCH_TEXT_BYTES = 2 * 1024 * 1024;
 /** Characters of large text the index may hold in memory; past that only the start of a text is searchable. */
 const LARGE_TEXT_BUDGET = 32 * 1024 * 1024;
+
+/** `theirs`, in the trash or not by whichever happened last on the two devices: deleting it, or copying or restoring it. */
+function laterOfTrash(mine: ItemMeta, theirs: ItemMeta): ItemMeta {
+  if (!isTrashed(mine) && !isTrashed(theirs)) return theirs;
+  const trashedAt = Math.max(mine.trashedAt ?? 0, theirs.trashedAt ?? 0);
+  const createdAt = Math.max(mine.createdAt, theirs.createdAt);
+  return trashedAt >= createdAt ? { ...theirs, createdAt, trashedAt } : outOfTrash(theirs, createdAt);
+}
 
 /** Which of several alike clips to keep: a favorite, else the newest. */
 const bestFirst = (a: ClipView, b: ClipView): number =>
@@ -294,6 +304,7 @@ export class ClipLibrary {
     const out = new Array<number>(hours).fill(0);
     const now = this.now();
     for (const { meta } of this.index.values()) {
+      if (isTrashed(meta)) continue;
       const ago = Math.floor((now - meta.createdAt) / 3_600_000);
       if (ago >= 0 && ago < hours) out[hours - 1 - ago]! += 1;
     }
@@ -317,7 +328,7 @@ export class ClipLibrary {
 
   /**
    * Stores a new clipboard event. Identical content already in history is moved to the top
-   * instead of duplicated. Returns null for empty content.
+   * instead of duplicated, and out of the trash if it was there. Returns null for empty content.
    */
   async capture(input: CaptureInput, restore?: RestoreMeta): Promise<{ id: string; duplicate: boolean } | null> {
     const p = prepare(input);
@@ -346,19 +357,20 @@ export class ClipLibrary {
     }
 
     const result = await this.tx.transaction(async (db) => {
-      const items = itemRepo(db);
-      const existing = await items.findLiveByHash(hash);
+      const existing = await this.sameContent(db, hash);
       if (existing) {
-        if (restore) {
+        if (restore && !this.rowTrashed(existing)) {
           // A restored copy of something already here only adds recognized text it did not have.
           if (ocr !== null && !existing.ocr) await this.saveOcr(db, existing, ocr, now);
           return { id: existing.id, duplicate: true };
         }
         const { dek: existingDek, meta } = this.openRow(existing);
-        const bumped: ItemMeta = { ...meta, createdAt: now };
+        const bumped = outOfTrash(meta, now);
         // Copied again after it was due to delete itself (and before it was): a new clip, which stays.
-        if (isExpired(meta, now)) delete bumped.expiresAt;
-        await this.save(db, { ...existing, meta: sealMeta(existingDek, existing.id, bumped), createdAt: now }, now);
+        if (isExpired(bumped, now)) delete bumped.expiresAt;
+        const row = { ...existing, meta: sealMeta(existingDek, existing.id, bumped), createdAt: bumped.createdAt };
+        if (ocr !== null && !existing.ocr) await this.saveOcr(db, row, ocr, now);
+        else await this.save(db, row, now);
         return { id: existing.id, duplicate: true };
       }
       // Deleted between the first look and now: the chunks were not written.
@@ -387,6 +399,12 @@ export class ClipLibrary {
     if (large && result.id !== id) await this.dropChunks([id]);
     await this.reindex(result.id);
     return result;
+  }
+
+  /** The stored clip with this content; one in history before one in the trash. */
+  private async sameContent(db: SqlDb, hash: string): Promise<ItemRow | null> {
+    const rows = (await itemRepo(db).liveByHash(hash)).sort((a, b) => b.createdAt - a.createdAt);
+    return rows.find((r) => !this.rowTrashed(r)) ?? rows[0] ?? null;
   }
 
   /** Text typed by hand, with its name, or as a snippet. Text already in history gets them too. */
@@ -452,7 +470,7 @@ export class ClipLibrary {
   }
 
   /**
-   * Matches newest first, cut to `offset`/`limit`, so only one page leaves the library (IPC, the WebView
+   * Matches newest first (the trash: last deleted first), cut to `offset`/`limit`, so only one page leaves the library (IPC, the WebView
    * bridge). Filtering runs on the decrypted in-memory index: kind, text and title are encrypted in
    * SQLite, so SQL cannot filter or search them.
    */
@@ -465,7 +483,8 @@ export class ClipLibrary {
       if (q && !e.searchText.includes(q)) continue;
       out.push({ id: e.id, meta: e.meta, preview: e.preview, hasThumb: e.hasThumb });
     }
-    out.sort((a, b) => b.meta.createdAt - a.meta.createdAt || (b.id < a.id ? -1 : 1));
+    const time = ({ meta }: ClipView): number => meta.trashedAt ?? meta.createdAt;
+    out.sort((a, b) => time(b) - time(a) || (b.id < a.id ? -1 : 1));
     const from = filter.offset ?? 0;
     return { items: filter.limit ? out.slice(from, from + filter.limit) : out.slice(from), total: out.length };
   }
@@ -583,9 +602,53 @@ export class ClipLibrary {
     await this.reindex(id);
   }
 
-  /** Never-synced items vanish immediately; synced ones become tombstones queued for the server. */
-  async remove(ids: readonly string[]): Promise<void> {
+  /** Moves clips to the trash, on every device: out of every list, and deleted for good after TRASH_MS. */
+  async trash(ids: readonly string[]): Promise<void> {
+    await this.changeMeta(ids, (meta, now) => (isTrashed(meta) ? null : intoTrash(meta, now)));
+  }
+
+  /** Brings clips back from the trash. */
+  async restore(ids: readonly string[]): Promise<void> {
+    await this.changeMeta(ids, (meta, now) => (isTrashed(meta) ? outOfTrash(meta, now) : null));
+  }
+
+  /** Deletes what is in the trash for good (only `ids`, if given). Returns how many were removed. */
+  async emptyTrash(ids: readonly string[] = this.list({ trashed: true }).map((v) => v.id)): Promise<number> {
+    return this.removeWhere(ids, isTrashed);
+  }
+
+  /** Changes the meta of several clips in one transaction. `change` returns null to leave one alone; clips already gone are skipped. */
+  private async changeMeta(ids: readonly string[], change: (meta: ItemMeta, now: number) => ItemMeta | null): Promise<void> {
     const now = this.now();
+    const changed: string[] = [];
+    await this.tx.transaction(async (db) => {
+      for (const id of ids) {
+        const row = await itemRepo(db).get(id);
+        if (!row || row.deleted) continue;
+        const { dek, meta } = this.openRow(row);
+        const next = change(meta, now);
+        if (!next) continue;
+        await this.save(db, { ...row, meta: sealMeta(dek, id, next), createdAt: next.createdAt }, now);
+        changed.push(id);
+      }
+    });
+    for (const id of changed) await this.reindexQuietly(id);
+    if (changed.length > 0) this.emit();
+  }
+
+  /** Deletes clips for good, wherever they are. */
+  async remove(ids: readonly string[]): Promise<void> {
+    await this.removeWhere(ids);
+  }
+
+  /**
+   * Never-synced items vanish immediately; synced ones become tombstones queued for the server. `due` is asked
+   * inside the transaction, so a clip restored or changed since `ids` were collected stays (one this device cannot
+   * read goes by `ids` alone). Returns how many were removed.
+   */
+  private async removeWhere(ids: readonly string[], due?: (meta: ItemMeta) => boolean): Promise<number> {
+    const now = this.now();
+    const removed: string[] = [];
     const chunked: string[] = [];
     await this.tx.transaction(async (db) => {
       const items = itemRepo(db);
@@ -593,6 +656,9 @@ export class ClipLibrary {
       for (const id of ids) {
         const row = await items.get(id);
         if (!row || row.deleted) continue;
+        const meta = due && this.metaOf(row);
+        if (meta && !due!(meta)) continue;
+        removed.push(id);
         if (row.chunks) chunked.push(id);
         await items.markDeleted(id, now);
         // shortcut: an upsert already in flight may still create this item server-side; Phase 5's ack handler must re-queue a delete when it finds no local row.
@@ -604,12 +670,13 @@ export class ClipLibrary {
         }
       }
     });
-    for (const id of ids) {
+    for (const id of removed) {
       this.dropEntry(id);
       this.corrupt.delete(id);
     }
-    this.emit();
+    if (removed.length > 0) this.emit();
     await this.dropChunks(chunked);
+    return removed.length;
   }
 
   /** Deletes all history and queued changes on this device only; nothing is sent (leaving an account). */
@@ -707,7 +774,9 @@ export class ClipLibrary {
       const row = await items.get(id);
       if (!row) return;
       if (row.deleted) {
-        if (!(await outbox.forItem(id))) await items.purge(id);
+        // Deleted while an earlier change was on its way: the delete now builds on what the server just accepted.
+        if (await outbox.forItem(id)) await items.setRevision(id, rev, seq);
+        else await items.purge(id);
         return;
       }
       const pending = await outbox.forItem(id);
@@ -729,9 +798,10 @@ export class ClipLibrary {
 
   /**
    * Applies a page of pulled changes in one transaction, then indexes them and notifies listeners once.
-   * Per item: delete wins over a pending local edit. A pending local edit of a live item is left alone:
+   * Per item: a delete for good wins over a pending local edit. A pending local edit of a live item is left alone:
    * its push conflicts and `resolveConflict` merges. Equal content on two ids (copied on two devices)
-   * keeps the item with the lower seq — deterministic on every device.
+   * keeps the item with the lower seq — deterministic on every device. A clip in the trash is nobody's duplicate:
+   * the same content just copied on another device would vanish with it.
    *
    * Batched because on Android every statement crosses the WebView bridge and every COMMIT syncs to
    * disk: a first sync of 1,200 items one transaction (and one UI refresh) at a time took minutes.
@@ -824,8 +894,11 @@ export class ClipLibrary {
         out.push('applied');
         if (!row.contentHash) continue;
         let lost = false;
-        for (const [otherId, otherSeq] of [...(live.get(row.contentHash) ?? [])]) {
-          if (otherId === id) continue;
+        const twins = [...(live.get(row.contentHash) ?? [])].filter(([otherId]) => otherId !== id);
+        // Metas are opened only for the rare pair, not for every clip pulled.
+        for (const [otherId, otherSeq] of twins.length > 0 && !this.rowTrashed(row) ? twins : []) {
+          const other = written.get(otherId) ?? (await items.get(otherId));
+          if (!other || this.rowTrashed(other)) continue;
           if (otherSeq === null) {
             await remove(otherId);
           } else if (otherSeq > change.seq) {
@@ -863,8 +936,12 @@ export class ClipLibrary {
    * Our push lost to a newer server version. Same content → keep the server version and re-apply our
    * flags/title on top. Different content → keep the server version under this id and save our edit
    * as a new item. A server tombstone wins outright. Nothing is silently dropped.
+   *
+   * Trash: the later of deleting and copying or restoring wins, and a clip deleted here takes another device's edit
+   * along to the trash. Deleted for good here: done only if the server's version is due to go as well; otherwise
+   * it was restored or changed meanwhile and comes back (`kept`).
    */
-  async resolveConflict(id: string, opId: string, current: ServerItem): Promise<'deleted' | 'merged' | 'forked'> {
+  async resolveConflict(id: string, opId: string, current: ServerItem): Promise<'deleted' | 'merged' | 'forked' | 'kept'> {
     const now = this.now();
     let newId: string | null = null;
     const outcome = await this.tx.transaction(async (db) => {
@@ -872,7 +949,18 @@ export class ClipLibrary {
       const outbox = outboxRepo(db);
       await outbox.complete(opId);
       const local = await items.get(id);
-      if (current.deleted || !local || local.deleted) {
+      if (local?.deleted && !current.deleted) {
+        const { meta } = this.openRow(this.rowFromServer(current.item, current.rev, current.seq, now, null));
+        if (isTrashed(meta) || isExpired(meta, now)) {
+          await items.setRevision(id, current.rev, current.seq);
+          await outbox.enqueue(id, 'delete', crypto.randomUUID(), now);
+          return 'deleted' as const;
+        }
+        await outbox.removeForItem(id);
+        await items.purge(id);
+        return 'kept' as const;
+      }
+      if (current.deleted || !local) {
         await outbox.removeForItem(id);
         if (local) {
           await items.markDeleted(id, now);
@@ -883,9 +971,9 @@ export class ClipLibrary {
       const mine = this.openRow(local);
       const remote = this.rowFromServer(current.item, current.rev, current.seq, now, local);
       const theirs = this.openRow(remote);
-      if (mine.meta.contentHash === theirs.meta.contentHash) {
+      if (mine.meta.contentHash === theirs.meta.contentHash || isTrashed(mine.meta)) {
         const merged: ItemMeta = {
-          ...withFlags(theirs.meta, {
+          ...withFlags(laterOfTrash(mine.meta, theirs.meta), {
             pinned: mine.meta.pinned, favorite: mine.meta.favorite,
             ...(mine.meta.title !== undefined ? { title: mine.meta.title } : {}),
             ...(mine.meta.expiresAt !== undefined ? { expiresAt: mine.meta.expiresAt } : {}),
@@ -893,7 +981,7 @@ export class ClipLibrary {
           }),
           ...(theirs.meta.ocr === undefined && mine.meta.ocr !== undefined ? { ocr: mine.meta.ocr } : {}),
         };
-        await this.save(db, { ...remote, meta: sealMeta(theirs.dek, id, merged), pinned: merged.pinned, favorite: merged.favorite }, now);
+        await this.save(db, { ...remote, meta: sealMeta(theirs.dek, id, merged), createdAt: merged.createdAt, pinned: merged.pinned, favorite: merged.favorite }, now);
         return 'merged' as const;
       }
       if (local.body) newId = await this.copyAsNew(db, local, mine.dek, mine.meta, now);
@@ -901,6 +989,8 @@ export class ClipLibrary {
       await items.put(remote);
       return 'forked' as const;
     });
+    // As if just pulled, so the duplicate cleanup sees it too.
+    if (outcome === 'kept') await this.applyRemote(current);
     await this.reindex(id);
     if (newId) await this.reindex(newId);
     if (outcome === 'deleted') await this.dropChunks([id]);
@@ -979,8 +1069,13 @@ export class ClipLibrary {
   }
 
   stats(): StorageStats {
-    const out: StorageStats = { count: 0, bytes: 0, kept: 0, byKind: {} };
+    const out: StorageStats = { count: 0, bytes: 0, kept: 0, byKind: {}, trash: { count: 0, bytes: 0 } };
     for (const { meta } of this.index.values()) {
+      if (isTrashed(meta)) {
+        out.trash.count++;
+        out.trash.bytes += meta.size;
+        continue;
+      }
       const k = (out.byKind[meta.kind] ??= { count: 0, bytes: 0 });
       k.count++;
       k.bytes += meta.size;
@@ -991,26 +1086,24 @@ export class ClipLibrary {
     return out;
   }
 
-  /** Deletes every unpinned, non-favorite item (of `kinds`, if given). Returns how many were removed. */
+  /** Moves every unpinned, non-favorite item (of `kinds`, if given) to the trash. Returns how many. */
   async clear(kinds?: readonly ClipKind[]): Promise<number> {
     const ids = this.list(kinds ? { kinds } : {}).filter((v) => !v.meta.pinned && !v.meta.favorite).map((v) => v.id);
-    if (ids.length > 0) await this.remove(ids);
+    if (ids.length > 0) await this.trash(ids);
     return ids.length;
   }
 
-  /** Deletes unpinned, non-favorite items older than `maxAgeMs`. Returns how many were removed. */
+  /** Deletes unpinned, non-favorite items older than `maxAgeMs` for good; the trash keeps its own time. Returns how many were removed. */
   async applyRetention(maxAgeMs: number): Promise<number> {
     const ids = await itemRepo(this.deps.db).expiredIds(this.now() - maxAgeMs);
-    if (ids.length > 0) await this.remove(ids);
-    return ids.length;
+    return ids.length > 0 ? this.removeWhere(ids, (meta) => !isTrashed(meta)) : 0;
   }
 
-  /** Deletes the clips whose time is up, here and (synced) everywhere. Returns how many. */
+  /** Deletes the clips whose time, or whose time in the trash, is up, here and (synced) everywhere. Returns how many. */
   async removeExpired(): Promise<number> {
     const now = this.now();
     const ids = [...this.index.values()].filter((e) => isExpired(e.meta, now)).map((e) => e.id);
-    if (ids.length > 0) await this.remove(ids);
-    return ids.length;
+    return ids.length > 0 ? this.removeWhere(ids, (meta) => isExpired(meta, now)) : 0;
   }
 
   /** Runs `removeExpired` now and every `intervalMs` until stopped. Lists hide an expired clip at once either way. */
@@ -1028,6 +1121,21 @@ export class ClipLibrary {
   private openRow(row: ItemRow): { dek: Uint8Array; meta: ItemMeta } {
     const dek = unwrapDek(this.deps.keyring(), row.id, { keyEpoch: row.keyEpoch, dek: row.dek });
     return { dek, meta: openMeta(dek, row.id, row.meta) };
+  }
+
+  /** The row's meta; null when this device cannot read it. */
+  private metaOf(row: ItemRow): ItemMeta | null {
+    try {
+      return this.openRow(row).meta;
+    } catch (error) {
+      if (!(error instanceof CryptoError)) throw error;
+      return null;
+    }
+  }
+
+  private rowTrashed(row: ItemRow): boolean {
+    const meta = this.metaOf(row);
+    return meta !== null && isTrashed(meta);
   }
 
   private async requireRow(id: string, db: SqlDb = this.deps.db): Promise<ItemRow> {

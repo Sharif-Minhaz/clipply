@@ -614,7 +614,7 @@ describe('DesktopCore + IPC', () => {
     expect(await core.pasteInOrder([...ids, rich])).toEqual({ n: 1, total: 5 });
     expect(core.queued).toBe(4);
     await core.capture({ type: 'text', text: 'name' }, 'clipboard');
-    await library.remove([ids[2]!]);
+    await library.trash([ids[2]!]);
     expect(await core.nextInQueue()).toEqual({ n: 2, total: 5 });
     expect(await core.nextInQueue()).toEqual({ n: 4, total: 5 });
     expect(await core.nextInQueue()).toEqual({ n: 5, total: 5 });
@@ -622,6 +622,28 @@ describe('DesktopCore + IPC', () => {
     expect(await core.nextInQueue()).toBeNull();
     expect(writes).toEqual([{ text: 'name' }, { text: 'email' }, { text: 'phone' }, { text: 'city' }]);
     expect(library.list()).toHaveLength(4);
+  });
+
+  it('moves clips to the trash and back over IPC, and deletes for good only what is in it', async () => {
+    const { core, library } = await setup();
+    const { call } = ipc(core, library);
+    const ids: string[] = [];
+    for (const text of ['one', 'two', 'three', 'kept']) ids.push((await library.capture({ type: 'text', text }))!.id);
+    const [one, two, three, kept] = ids as [string, string, string, string];
+    const trash = async () => ((await call('clips:list', { trashed: true })) as { items: Array<{ id: string }> }).items.map((v) => v.id);
+    await call('clips:remove', [one, two, three]);
+    expect((await trash()).sort()).toEqual([one, two, three].sort());
+    expect(await call('clips:storage')).toMatchObject({ count: 1, trash: { count: 3 } });
+    await call('trash:restore', [one]);
+    await call('trash:remove', [two, kept, one]);
+    expect(await trash()).toEqual([three]);
+    expect(library.list().map((v) => v.id).sort()).toEqual([one, kept].sort());
+    expect(await call('trash:empty')).toBe(1);
+    expect(await trash()).toEqual([]);
+    await expect(call('trash:remove', [])).rejects.toThrow('invalid arguments');
+    await expect(call('trash:restore', ['../x'])).rejects.toThrow('invalid arguments');
+    // The trash time is set by the app alone.
+    await expect(call('clips:flags', kept, { trashedAt: 1 })).rejects.toThrow('invalid arguments');
   });
 
   it('takes names, snippets, deletion times and the device and date filters over IPC', async () => {

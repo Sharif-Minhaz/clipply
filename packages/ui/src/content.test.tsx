@@ -18,7 +18,8 @@ const client = (over: Partial<ClipplyClient> = {}): ClipplyClient => ({
   list: async () => ({ items: [], total: 0 }), subscribe: () => () => {}, readThumb: async () => null, readBody: async () => new Uint8Array(0),
   linkPreview: async () => null, openUrl: async () => {}, openLink: async () => {}, recognizeImage: async () => '', copy: async () => {}, copyText: async () => {}, pasteInOrder: async () => '', shareClip: async () => ({ url: '', expiresAt: 0 }), copyImageTypes: ['image/png'], copyImage: async () => {}, recognizeText: async () => '', imageText: async () => null,
   similarTexts: async () => [], saveFile: async () => true, saveBytes: async () => true, setFlags: async () => {}, editText: async () => {}, add: async () => ({ duplicate: false }),
-  remove: async () => {}, storage: async () => ({ count: 0, bytes: 0, kept: 0, byKind: {} }), clear: async () => 0, ...over,
+  remove: async () => {}, storage: async () => ({ count: 0, bytes: 0, kept: 0, byKind: {}, trash: { count: 0, bytes: 0 } }), clear: async () => 0,
+  restore: async () => {}, removeForGood: async () => {}, emptyTrash: async () => 0, ...over,
 });
 const show = (item: ClipView, over: Partial<ClipplyClient>) => render(<ClipplyProvider client={client(over)}><ItemViewer item={item} onClose={() => {}} /></ClipplyProvider>);
 
@@ -213,7 +214,7 @@ describe('similar clips', () => {
     window.confirm = vi.fn(() => true);
     await user.click(await screen.findByRole('button', { name: 'Keep one of each, delete 1' }));
     await waitFor(() => expect(remove).toHaveBeenLastCalledWith(['i1']));
-    expect(await screen.findByText('Deleted 2 clips.')).toBeTruthy();
+    expect(await screen.findByText('Moved 2 clips to the trash.')).toBeTruthy();
   });
 
   it('says when there is nothing to clean up', async () => {

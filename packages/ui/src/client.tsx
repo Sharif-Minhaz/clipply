@@ -57,9 +57,16 @@ export interface ClipplyClient {
   editText(id: string, text: string): Promise<void>;
   /** Adds text, an image or a file by hand. Works while clipboard watching is paused (explicit action). */
   add(input: ManualInput): Promise<{ duplicate: boolean }>;
+  /** Moves clips to the trash, listed with the `trashed` filter; they are deleted for good some days later. */
   remove(ids: readonly string[]): Promise<void>;
+  /** Brings clips back from the trash, to the top of history. */
+  restore(ids: readonly string[]): Promise<void>;
+  /** Deletes these clips for good if they are in the trash. */
+  removeForGood(ids: readonly string[]): Promise<void>;
+  /** Deletes everything in the trash for good; resolves with the count. */
+  emptyTrash(): Promise<number>;
   storage(): Promise<StorageStats>;
-  /** Deletes unpinned, non-favorite items (of `kinds`, if given); resolves with the count. */
+  /** Moves unpinned, non-favorite items (of `kinds`, if given) to the trash; resolves with the count. */
   clear(kinds?: readonly ClipKind[]): Promise<number>;
 }
 

@@ -12,8 +12,27 @@ const root = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf
 const home = join(process.env.CLAUDE_CONFIG_DIR ?? join(os.homedir(), ".claude"), "projects", root.replace(/[^A-Za-z0-9]/g, "-"));
 
 const CHECK = /agentforge\/verify\s+(?!report)[\w:]|\b(bun|npm|pnpm|yarn)( run)? test\b|vitest|jest|pytest|\btsc\b|go test|cargo (test|check)|phpunit|artisan test/;
+const OURS = /agentforge\/verify\s/;
 const WRITES = /^(Edit|Write|MultiEdit|NotebookEdit)$/, HELPER = /^(Agent|Task)$/;
+const HANDBACK = "SubagentHandback"; // how Claude Code's helpers deliver their report since the end of 2026. Before, their last line said end_turn
+const withoutTags = (said) => said.replace(/^(\s*<([a-z][\w-]*)[^>]*>[\s\S]*?<\/\2>)+/i, "").trim(); // without what the editor or a helper added
 const plain = (c) => (typeof c === "string" ? c : (c ?? []).map((b) => b.text ?? "").join("\n"));
+
+function lineChanges(result) {
+    if (result?.type === "create" && typeof result.content === "string") {
+        const lines = result.content.match(/\n/g)?.length ?? 0;
+        return { added: lines + Number(Boolean(result.content) && !result.content.endsWith("\n")), removed: 0 };
+    }
+    const patch = result?.structuredPatch;
+    if (!Array.isArray(patch) || !patch.every((hunk) => Array.isArray(hunk?.lines))) return;
+    let added = 0, removed = 0;
+    for (const { lines } of patch) for (const line of lines) {
+        if (typeof line !== "string") continue;
+        if (line[0] === "+") added++;
+        if (line[0] === "-") removed++;
+    }
+    return { added, removed };
+}
 
 // One log file. Reads only what was added since the last time.
 const known = new Map();
@@ -34,32 +53,43 @@ function follow(file, name, call) {
         if (m.model && m.model !== "<synthetic>") a.model = m.model.replace(/^claude-/, "");
         if (m.usage && m.id) a.usage.set(m.id, m.usage);
         if (l.type === "user" && !l.isMeta) {
-            const said = plain(m.content).trim(), own = said.replace(/^(\s*<([a-z][\w-]*)[^>]*>[\s\S]*?<\/\2>)+/i, "").trim(); // without what the editor or a helper added
-            if (!a.brief) a.brief = said; else if (own && !/^(<|\[SYSTEM|\[Request interrupted|This session is being continued)/.test(own)) a.later.push({ at: t, said: own }); // what you said afterwards
+            const said = plain(m.content).trim(), own = withoutTags(said);
+            if (!a.brief) a.brief = withoutTags(said.replace(/<\/?pasted_content\b[^>]*>/g, "")) || said; else if (own && !/^(<|\[SYSTEM|\[Request interrupted|This session is being continued)/.test(own)) a.later.push({ at: t, said: own }); // what you said afterwards
         }
         a.ended = l.type === "assistant" && /^(end_turn|stop_sequence|max_tokens|refusal)$/.test(m.stop_reason ?? "");
         for (const b of Array.isArray(m.content) ? m.content : []) {
             if (b.type === "text" && l.type === "assistant") a.report = b.text;
             if (b.type === "tool_use") {
+                if (b.id && a.byId.has(b.id)) continue; // Claude can log an assistant tool call more than once
                 const i = b.input ?? {}, kind = HELPER.test(b.name) ? "helper" : WRITES.test(b.name) ? "write" : b.name === "Bash" && CHECK.test(i.command ?? "") ? "check" : "look";
                 const s = { id: b.id, kind, name: b.name, what: String(i.command ?? i.file_path ?? i.notebook_path ?? i.description ?? i.pattern ?? i.skill ?? ""), file: i.file_path ?? i.notebook_path, from: t, to: 0 };
                 a.byId.set(b.id, s); a.steps.push(s);
+                if (b.name === HANDBACK && i.message) a.report = String(i.message);
             }
             if (b.type === "tool_result" && a.byId.has(b.tool_use_id)) {
                 const s = a.byId.get(b.tool_use_id), said = plain(b.content);
                 s.to = t; s.said = said.slice(-6000); s.bad = b.is_error === true || /^(FAIL |STALE |TIME LIMIT)/m.test(said);
-                if (s.kind === "check") s.result = /^(PASS|FAIL)[^\n]*/m.exec(said)?.[0] ?? (s.bad ? "failed" : "passed");
+                if (s.name === HANDBACK && !b.is_error) a.ended = true; // until somebody gives it more work: any later line says it goes on
+                if (s.kind === "check") s.result = /^(PASS|FAIL)[^\n]*/m.exec(said)?.[0] ?? (s.bad ? "failed" : OURS.test(s.what) ? "" : "passed"); // ours always says PASS or FAIL: without it somebody hid the answer
+                const detail = l.toolUseResult;
+                if (s.kind === "write" && !b.is_error && (!detail?.filePath || detail.filePath === s.file)) s.changes = lineChanges(detail) ?? s.changes;
             }
         }
     }
     return a;
 }
 const QUIET = 5 * 60000; // no new line for this long: probably closed or waiting for you
+function helperLogs(log) {
+    const dir = join(log.replace(/\.jsonl$/, ""), "subagents");
+    return (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((f) => f.endsWith(".jsonl")).map((f) => join(dir, f));
+}
+function helperInfo(file) {
+    try { return JSON.parse(fs.readFileSync(file.replace(/jsonl$/, "meta.json"), "utf8")) ?? {}; } catch { return {}; }
+}
 function load(log) {
-    const main = follow(log, "Manager"), dir = join(log.replace(/\.jsonl$/, ""), "subagents"), helpers = [];
-    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")) : []) {
-        const file = join(dir, f);
-        let meta = {}; if (!known.get(file)?.call) try { meta = JSON.parse(fs.readFileSync(file.replace(/jsonl$/, "meta.json"), "utf8")); } catch {}
+    const main = follow(log, "Manager"), helpers = [];
+    for (const file of helperLogs(log)) {
+        const meta = known.get(file)?.call ? {} : helperInfo(file);
         const a = follow(file, meta.description ?? meta.agentType ?? "Helper", meta.toolUseId);
         if (meta.toolUseId) { a.call = meta.toolUseId; a.name = meta.description ?? a.name; }
         if (a.to) helpers.push(a);
@@ -69,7 +99,7 @@ function load(log) {
     const agents = main.to ? [main, ...helpers] : [];
     for (const a of helpers) {
         a.by = Math.max(0, agents.findIndex((p) => p.byId.has(a.call)));
-        a.role = /\bevaluat/i.test(a.name) ? "evaluator" : /\btester\b/i.test(a.name) ? "tester" : /\b(test(er|ing)?|review(er)?|critic|break|verify|audit|attack)\b/i.test(a.name) && !/\b(build|implement|write|add|create|program)/i.test(a.name) ? "tester" : "programmer";
+        a.role = /\bevaluat/i.test(a.name) ? "evaluator" : /\btester\b|\brequest tests?\b/i.test(a.name) || (/^(write|add|create)\b.*\btests?\b/i.test(a.name) && !/\b(and|build|implement|fix)\b/i.test(a.name)) ? "tester" : /\b(test(er|ing)?|review(er)?|critic|break|verify|audit|attack)\b/i.test(a.name) && !/\b(build|implement|write|add|create|program)/i.test(a.name) ? "tester" : "programmer";
     }
     for (const a of agents) {
         const open = a.steps.filter((s) => !s.to), last = open.at(-1), silent = Date.now() - Math.max(a.to, ...agents.filter((h) => h !== a && a === main).map((h) => h.to));
@@ -83,66 +113,312 @@ function load(log) {
     return agents;
 }
 
+async function fullActivity(log) {
+    const helpers = helperLogs(log), entries = [];
+    for (const file of [log, ...helpers]) {
+        const id = basename(file, ".jsonl"), meta = file === log ? {} : helperInfo(file);
+        const name = file === log ? (helpers.length ? "Manager" : "One agent") : `${meta.description ?? meta.agentType ?? "Helper"} (${id})`;
+        const source = await fs.promises.readFile(file, "utf8");
+        for (const line of source.split("\n")) {
+            let record; try { record = JSON.parse(line); } catch { continue; }
+            const { type, timestamp, message } = record ?? {}, at = Date.parse(timestamp);
+            if (!Number.isFinite(at) || !message || (type !== "user" && type !== "assistant")) continue;
+            const add = (label, body) => entries.push({ at, text: `[${timestamp}] ${name} | ${label}\n${body}` });
+            const speaker = type === "assistant" ? "Assistant" : record.isMeta ? "Context" : "User";
+            const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
+            for (const b of Array.isArray(blocks) ? blocks : []) {
+                if (b.type === "text") add(speaker, b.text);
+                if (b.type === "tool_use") add(`Tool call: ${b.name} (${b.id})`, JSON.stringify(b.input ?? {}, null, 2));
+                if (b.type === "tool_result") {
+                    const result = Array.isArray(b.content) ? b.content.map((part) => part.type === "text" ? part.text : `[${part.type}]`).join("\n") : b.content ?? "";
+                    add(`Tool result${b.is_error ? " (error)" : ""}: ${b.tool_use_id}`, result);
+                }
+                if (b.type === "image" || b.type === "document") add(speaker, `[${b.type} attachment]`);
+            }
+        }
+    }
+    entries.sort((a, b) => a.at - b.at);
+    return [`AgentForge activity for ${basename(root)}\nSession: ${basename(log, ".jsonl")}`, ...entries.map((entry) => entry.text)].join("\n\n") + "\n";
+}
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const time = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.floor((ms % 60000) / 1000)} s`);
 const big = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1000 ? `${Math.round(n / 1000)} k` : String(n));
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const short = (s) => String(s ?? "").replaceAll(`${root}/`, "").replace(/^\/tmp\/\S*\/([^/\s]+)$/, "(temporary) $1").replace(/\s+/g, " ");
+const mark = (s) => (s.bad ? ["bad", "✕"] : !s.to ? ["wait", "…"] : s.result ? ["good", "✓"] : ["wait", "?"]); // of a check
+const ROLE_LABELS = { manager: "Manager", programmer: "Programmer", tester: "Tester", evaluator: "Evaluator" };
+const roleLabel = (a) => a.role === "manager" ? a.name : ROLE_LABELS[a.role];
+const agentTitle = (a) => a.role === "manager" ? roleLabel(a) : `${roleLabel(a)} (${a.name})`;
+const agentLabel = (a) => `<span class="agent-label"><i class="dot ${a.role}"></i><span>${esc(roleLabel(a))}${a.role === "manager" ? "" : `<span class="dim agent-thread">${esc(a.name)}</span>`}</span></span>`;
 
-function content(agents) {
+function content(agents, interactive = false) {
     if (!agents.length) return "<h1>Waiting for an agent</h1><p>Start Claude Code in this project. This page fills by itself.</p>";
     const start = Math.min(...agents.map((a) => a.from)), end = Math.max(...agents.map((a) => a.until)), all = Math.max(1000, end - start);
-    const L = 210, W = 1100, R = 20, H = 46, top = 30, x = (t) => (L + ((t - start) / all) * (W - L - R)).toFixed(1), y = (i) => top + i * H + H / 2, height = top + agents.length * H + 8;
+    const L = 210, W = 1100, R = 20, H = 54, top = 30, x = (t) => (L + ((t - start) / all) * (W - L - R)).toFixed(1), y = (i) => top + i * H + H / 2, height = top + agents.length * H + 8;
     const step = [1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 18000, 43200, 86400].find((s) => all / 1000 / s <= 8) ?? 172800;
-    let svg = "";
+    const marker = (tag, attrs, label, body = "") => {
+        const tip = esc(label);
+        const control = interactive ? ` data-tip="${tip}" tabindex="0" role="button" aria-label="${tip}" aria-haspopup="dialog" aria-expanded="false"` : "";
+        return `<${tag} ${attrs}${control}>${interactive ? "" : `<title>${tip}</title>`}${body}</${tag}>`;
+    };
+    let svg = `<defs><clipPath id="timeline-labels"><rect width="${L - 10}" height="${height}"/></clipPath></defs>`;
     for (let s = 0; s * 1000 <= all; s += step) svg += `<line class="grid" x1="${x(start + s * 1000)}" x2="${x(start + s * 1000)}" y1="${top - 6}" y2="${height}"/><text class="tick" x="${x(start + s * 1000)}" y="14" text-anchor="middle">${s < 60 ? `${s} s` : `${+(s / 60).toFixed(1)} min`}</text>`;
     agents.forEach((a, i) => { if (i) svg += `<path class="link" d="M${x(a.from)} ${y(a.by)}V${y(i)}"/>${a.state === "finished" ? `<path class="link back" d="M${x(a.to)} ${y(i)}V${y(a.by)}"/>` : ""}`; });
     agents.forEach((a, i) => {
-        svg += `<text class="name" x="0" y="${y(i) - 2}">${esc(cut(a.name, 27))}</text><text class="tick" x="0" y="${y(i) + 13}">${a.role === "manager" ? "" : `${a.role}, `}${time(a.until - a.from)}</text>`;
-        svg += `<rect class="life ${a.role}" x="${x(a.from)}" y="${y(i) - 3}" width="${Math.max(3, x(a.until) - x(a.from))}" height="6" rx="3"><title>${esc(a.name)}: ${time(a.until - a.from)}, ${a.steps.length} steps</title></rect>`;
+        const hasThread = a.role !== "manager", elapsed = time(a.until - a.from), row = y(i);
+        svg += `<text class="name" x="0" y="${row - (hasThread ? 10 : 2)}">${esc(roleLabel(a))}</text>`;
+        if (hasThread) svg += `<text class="tick" x="0" y="${row + 5}" clip-path="url(#timeline-labels)"><title>${esc(a.name)}</title>${esc(cut(a.name, 25))}</text>`;
+        svg += `<text class="tick" x="0" y="${row + (hasThread ? 20 : 13)}">${elapsed}</text>`;
+        svg += marker("rect", `class="life ${a.role}" x="${x(a.from)}" y="${row - 3}" width="${Math.max(3, x(a.until) - x(a.from))}" height="6" rx="3"`, `${agentTitle(a)}: ${elapsed}, ${a.steps.length} steps`);
         for (const s of a.steps) {
             if (s.kind === "look" || s.kind === "helper") continue;
-            const tip = `<title>${esc(s.kind === "write" ? `wrote ${short(s.file)}` : `${short(s.what).slice(0, 200)}\n${s.result ?? "running"}`)}</title>`;
-            svg += s.kind === "write" ? `<rect class="write ${a.role}" x="${x(s.from) - 4}" y="${y(i) - 9}" width="8" height="18" rx="2">${tip}</rect>` : `<g class="${s.bad ? "bad" : s.to ? "good" : "wait"}">${tip}<circle cx="${x(s.to || a.until)}" cy="${y(i)}" r="8"/><text x="${x(s.to || a.until)}" y="${y(i) + 4}" text-anchor="middle">${s.bad ? "✕" : s.to ? "✓" : "…"}</text></g>`;
+            if (s.kind === "write") {
+                const path = String(s.file ?? s.what), file = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+                svg += marker("rect", `class="write ${a.role}" x="${x(s.from) - 4}" y="${row - 9}" width="8" height="18" rx="2"`, `wrote ${file}`);
+            } else {
+                const at = x(s.to || a.until), status = mark(s)[0];
+                svg += marker("g", `class="${status}"`, `${s.what}\n${s.result || (s.to ? "ended, but its result is not in the answer" : "running")}`, `<circle cx="${at}" cy="${row}" r="8"/><text x="${at}" y="${row + 4}" text-anchor="middle">${mark(s)[1]}</text>`);
+            }
         }
         if (a.state === "working") svg += `<circle class="pulse ${a.role}" cx="${x(a.until)}" cy="${y(i)}" r="6"/>`;
     });
     const files = new Map();
-    for (const a of agents) for (const s of a.steps) if (s.kind === "write" && s.file) { const f = files.get(s.file) ?? new Map(); f.set(a, (f.get(a) ?? 0) + 1); files.set(s.file, f); }
+    for (const a of agents) for (const s of a.steps) {
+        if (s.kind !== "write" || !s.file) continue;
+        const writers = files.get(s.file) ?? new Map(), total = writers.get(a) ?? { times: 0, recorded: 0, added: 0, removed: 0 };
+        total.times++;
+        if (s.changes) {
+            total.recorded++;
+            total.added += s.changes.added;
+            total.removed += s.changes.removed;
+        }
+        writers.set(a, total);
+        files.set(s.file, writers);
+    }
+    const fileRows = [...files].flatMap(([file, writers]) => [...writers].map(([a, total]) => ({ file, a, total })));
+    const fileFilter = `<div class="file-filter"><label for="file-role">Role</label> <select id="file-role"><option value="">All</option>${Object.entries(ROLE_LABELS).map(([role, name]) => `<option value="${role}">${name}</option>`).join("")}</select></div>`;
+    const changes = ({ times, recorded, added, removed }) => recorded ? `<span class="changes"><b class="good">+${added}</b> <span class="dim">|</span> <b class="bad">-${removed}</b>${recorded < times ? ` <span class="dim" title="Changes recorded for ${recorded} of ${times} writes">partial</span>` : ""}</span>` : '<span class="dim" title="Line changes unavailable">—</span>';
     const checks = (a) => a.steps.filter((s) => s.kind === "check"), many = [...files].filter(([, by]) => by.size > 1), working = agents.filter((a) => a.state === "working").length;
     const wrote = (a) => new Set(a.steps.filter((s) => s.kind === "write" && s.file).map((s) => s.file)).size;
-    const rows = agents.map((a) => `<tr><td><i class="dot ${a.role}"></i>${esc(a.name)}</td><td class="${a.state}">${a.state}</td><td class="now">${a.now ? `<code>${esc(cut(a.now, 90))}</code>` : `<span class="dim">${esc(cut(a.report.split("\n").find((l) => l.trim()) ?? "", 90))}</span>`}</td><td>${wrote(a)}</td><td>${checks(a).length}${checks(a).at(-1)?.to ? ` <b class="${checks(a).at(-1).bad ? "bad" : "good"}">${checks(a).at(-1).bad ? "✕" : "✓"}</b>` : ""}</td><td>${big(a.tokens)}</td><td>${time(a.until - a.from)}</td></tr>`).join("");
+    const rows = agents.map((a) => `<tr><td>${agentLabel(a)}</td><td class="${a.state}">${a.state}</td><td class="now">${a.now ? `<code>${esc(cut(a.now, 90))}</code>` : `<span class="dim">${esc(cut(a.report.split("\n").find((l) => l.trim()) ?? "", 90))}</span>`}</td><td>${wrote(a)}</td><td>${checks(a).length}${checks(a).at(-1)?.to ? ` <b class="${mark(checks(a).at(-1))[0]}">${mark(checks(a).at(-1))[1]}</b>` : ""}</td><td>${big(a.tokens)}</td><td>${time(a.until - a.from)}</td></tr>`).join("");
     const list = (items) => `<ul>${items.map((s) => `<li>${s}</li>`).join("")}</ul>`;
-    const cards = agents.map((a, i) => `<section><h3><i class="dot ${a.role}"></i>${esc(a.name)}</h3><p class="dim">${a.role === "manager" ? "" : `${a.role}, `}${esc(a.model)}, ${a.steps.length} steps, ${big(a.out)} tokens written</p>
+    const cards = agents.map((a, i) => `<section><h3>${agentLabel(a)}</h3><p class="dim">${esc(a.model)}, ${a.steps.length} steps, ${big(a.out)} tokens written</p>
 <details data-k="b${i}"><summary>${i ? "What it was told" : "Your request"}</summary><pre>${esc(cut(a.brief, 6000))}</pre></details>
-<details data-k="s${i}"><summary>Every step (${a.steps.length})</summary>${list(a.steps.slice(-300).map((s) => `<span class="dim">${time(s.from - start)}</span> ${s.kind === "check" ? `<b class="${s.bad ? "bad" : "good"}">${s.bad ? "✕" : s.to ? "✓" : "…"}</b> ` : ""}${esc(s.name)} <code>${esc(cut(short(s.what), 160))}</code>${s.result ? ` <span class="dim">${esc(cut(s.result, 90))}</span>` : ""}`))}</details>
+<details data-k="s${i}"><summary>Every step (${a.steps.length})</summary>${list(a.steps.slice(-300).map((s) => `<span class="dim">${time(s.from - start)}</span> ${s.kind === "check" ? `<b class="${mark(s)[0]}">${mark(s)[1]}</b> ` : ""}${esc(s.name)} <code>${esc(cut(short(s.what), 160))}</code>${s.result ? ` <span class="dim">${esc(cut(s.result, 90))}</span>` : ""}`))}</details>
 <details data-k="r${i}"><summary>${a.state === "finished" ? "What it answered" : "What it said last"}</summary><pre>${esc(cut(a.report || "nothing yet", 6000))}</pre></details></section>`).join("");
     return `<h1>${working ? `${working} of ${agents.length} ${agents.length > 1 ? "agents" : "agent"} working` : "All agents finished"}</h1><p>${esc(cut(agents[0].brief.split("\n")[0], 160))}</p>
 <p class="dim">Started ${esc(new Date(start).toLocaleTimeString())}, running for ${time(end - start)}, ${big(agents.reduce((s, a) => s + a.tokens, 0))} tokens</p>
 <div class="scroll"><table><tr><th>Agent</th><th>State</th><th>Right now</th><th>Files</th><th>Checks</th><th>Tokens</th><th>Time</th></tr>${rows}</table></div>
-${many.length ? `<p class="clash"><b>Written by more than one agent:</b> ${many.map(([f, by]) => `<code>${esc(short(f))}</code> (${[...by.keys()].map((a) => esc(a.name)).join(", ")})`).join("; ")}</p>` : ""}
-<h2>Timeline</h2><div class="key dim">${["manager", "programmer", "tester", "evaluator"].filter((r) => agents.some((a) => a.role === r)).map((r) => `<span><i class="dot ${r}"></i>${r === "manager" ? esc(agents[0].name.toLowerCase()) : r}</span>`).join("")}<span>▮ wrote a file</span><span><b class="good">✓</b> check passed</span><span><b class="bad">✕</b> check failed</span><span>line down: started, dashed: answered</span></div>
-<div class="scroll"><svg viewBox="0 0 ${W} ${height}" role="img" aria-label="Timeline of all agents">${svg}</svg></div>
-<h2>Files</h2><div class="scroll"><table><tr><th>File</th><th>Written by</th><th>Times</th></tr>${[...files].map(([f, by]) => [...by].map(([a, n]) => `<tr><td><code>${esc(short(f))}</code></td><td><i class="dot ${a.role}"></i>${esc(a.name)}</td><td>${n}</td></tr>`).join("")).join("") || '<tr><td colspan="3" class="dim">none yet</td></tr>'}</table></div>
+${many.length ? `<p class="clash"><b>Written by more than one agent:</b> ${many.map(([f, by]) => `<code>${esc(short(f))}</code> (${[...by.keys()].map((a) => esc(agentTitle(a))).join(", ")})`).join("; ")}</p>` : ""}
+<h2>Timeline</h2><div class="key dim">${Object.keys(ROLE_LABELS).filter((r) => agents.some((a) => a.role === r)).map((r) => `<span><i class="dot ${r}"></i>${r === "manager" ? esc(roleLabel(agents[0])) : ROLE_LABELS[r]}</span>`).join("")}<span>▮ wrote a file</span><span><b class="good">✓</b> check passed</span><span><b class="bad">✕</b> check failed</span><span><b>?</b> result hidden</span><span>line down: started, dashed: answered</span></div>
+<div class="scroll"><svg viewBox="0 0 ${W} ${height}" role="${interactive ? "group" : "img"}" aria-label="Timeline of all agents">${svg}</svg></div>
+<div class="files-heading"><h2>Files</h2>${interactive ? fileFilter : ""}</div><div class="scroll"><table id="file-table"><thead><tr><th scope="col">No.</th><th scope="col">File</th><th scope="col">Written by</th><th scope="col">Times</th><th scope="col">Changes</th></tr></thead><tbody>
+${fileRows.map(({ file, a, total }, i) => `<tr data-file-role="${a.role}"><td>${i + 1}</td><td><code>${esc(short(file))}</code></td><td>${agentLabel(a)}</td><td>${total.times}</td><td>${changes(total)}</td></tr>`).join("")}
+<tr id="files-empty"${fileRows.length ? " hidden" : ""}><td colspan="5" class="dim">No files yet</td></tr></tbody></table></div>
 <h2>Details</h2>${cards}`;
 }
 const STYLE = `:root{color-scheme:light dark;--bg:#fff;--ink:#191919;--dim:#666;--line:#e4e4e4;--manager:#257de0;--programmer:#f47230;--tester:#00b894;--good:#0aac23;--bad:#dc3c3d}
 @media(prefers-color-scheme:dark){:root{--bg:#191919;--ink:#efefef;--dim:#9c9c9c;--line:#383838;--manager:#338ced;--programmer:#e76624;--tester:#00a888}}
 body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:1100px;margin:24px auto;padding:0 20px}h1{font-size:22px;margin:12px 0 0}h2{font-size:17px;margin:28px 0 6px}h3{font-size:16px;margin:0}p{margin:4px 0}
 header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--dim)}select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;max-width:min(520px,100%)}
-.dim,.tick{color:var(--dim);fill:var(--dim);font-size:13px}.tick{font-size:12px}svg{width:100%;min-width:760px;height:auto}.scroll{overflow-x:auto}svg text{fill:var(--ink)}svg .tick{fill:var(--dim)}.name{font-size:14px}.grid{stroke:var(--line)}
+.export{margin-inline-start:auto;border:1px solid var(--line);border-radius:6px;padding:4px 10px;color:var(--ink);text-decoration:none}.export:hover{border-color:var(--dim)}
+.dim,.tick{color:var(--dim);fill:var(--dim);font-size:13px}.tick{font-size:12px}svg{width:100%;min-width:760px;height:auto}.scroll{overflow-x:auto}svg text{fill:var(--ink)}svg .tick{fill:var(--dim)}.name{font-size:14px;font-weight:600}.grid{stroke:var(--line)}
 .link{stroke:var(--dim);fill:none;stroke-width:1.5}.back{stroke-dasharray:3 3}.life{opacity:.45}.manager{fill:var(--manager)}.programmer{fill:var(--programmer)}.tester{fill:var(--tester)}.evaluator{fill:var(--dim)}.write{stroke:var(--bg);stroke-width:2}
 g circle{stroke:var(--bg);stroke-width:2}g.good circle{fill:var(--good)}g.bad circle{fill:var(--bad)}g.wait circle{fill:var(--dim)}svg g text{fill:#fff;font-size:11px;font-weight:700}b.good{color:var(--good)}b.bad{color:var(--bad)}
 .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px}i.manager{background:var(--manager)}i.programmer{background:var(--programmer)}i.tester{background:var(--tester)}i.evaluator{background:var(--dim)}.key{display:flex;flex-wrap:wrap;gap:4px 18px;margin:4px 0 8px}
+.agent-label{display:inline-flex;align-items:baseline}.agent-label .dot{flex:none}.agent-thread{display:block;max-width:26ch;font-weight:400;white-space:normal;overflow-wrap:anywhere}
+.files-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:28px 0 6px}.files-heading h2{margin:0}.file-filter{font-size:13px;color:var(--dim)}.changes{white-space:nowrap}
 section{border-top:1px solid var(--line);padding:14px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace;margin:6px 0}code{font:13px ui-monospace,monospace;overflow-wrap:anywhere}ul{margin:4px 0;padding-left:18px}summary{cursor:pointer;font-size:13px;margin-top:8px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}th{font-size:13px}td:first-child{white-space:nowrap}.now{width:45%}td.working{font-weight:600}td.finished,td.stopped{color:var(--dim)}
-.clash{margin-top:10px;font-size:14px}.pulse{animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}`;
-const SCRIPT = `const app=document.getElementById("app"),pick=document.getElementById("pick"),live=document.getElementById("live");let es;
-function open(){es?.close();es=new EventSource("/events?s="+encodeURIComponent(pick.value));es.onopen=()=>live.textContent="live";es.onerror=()=>live.textContent="not connected, start .agentforge/trace again";
-es.onmessage=e=>{const d=JSON.parse(e.data);if(d.sessions){const v=pick.value;pick.innerHTML=d.sessions;pick.value=v;if(pick.selectedIndex<0)pick.selectedIndex=0}
-if(d.html===undefined)return;if(getSelection().toString())return;const was=new Set([...app.querySelectorAll("details[open]")].map(x=>x.dataset.k)),left=[...app.querySelectorAll(".scroll")].map(x=>x.scrollLeft);app.innerHTML=d.html;for(const x of app.querySelectorAll("details"))x.open=was.has(x.dataset.k);app.querySelectorAll(".scroll").forEach((x,i)=>x.scrollLeft=left[i]??0)}}
-pick.onchange=open;open();`;
-const page = (body, script) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Agents, ${esc(basename(root))}</title><style>${STYLE}</style>${script ? `<header><span id="live">connecting</span><label>Session <select id="pick"><option value="">newest, follows by itself</option></select></label><span>${esc(basename(root))}</span></header>` : ""}<main id="app">${body}</main>${script}</html>`;
+.clash{margin-top:10px;font-size:14px}.pulse{pointer-events:none;animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.pulse{animation:none}}.lost #live{color:var(--bad);font-weight:600}.lost main{opacity:.55}.lost .pulse{animation:none}
+[data-tip]{cursor:pointer}[data-tip]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.timeline-tip{position:fixed;z-index:1;box-sizing:border-box;width:max-content;max-width:min(34rem,calc(100vw - 16px));padding:10px 12px;background:var(--bg);color:var(--ink);border:1px solid var(--dim);border-radius:8px;box-shadow:0 4px 18px #0004}
+.timeline-tip pre{margin:0 0 10px;max-height:min(16rem,45vh);overflow:auto;user-select:text}.tip-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tip-actions button{font:inherit;font-size:13px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:3px 8px;cursor:pointer}.tip-actions button:hover{border-color:var(--dim)}`;
+const SCRIPT = `
+const app = document.getElementById("app"), pick = document.getElementById("pick"), live = document.getElementById("live"), exportLink = document.getElementById("export");
+const tip = document.getElementById("timeline-tip"), tipText = document.getElementById("tip-text"), tipStatus = document.getElementById("tip-status"), copy = document.getElementById("tip-copy");
+let es, shown, pending, active, hoverOffset, pinned = false, hideTimer, fileRole = "";
+const markerAt = (node) => node instanceof Element ? node.closest("[data-tip]") : null;
+const hasSelection = () => Boolean(getSelection()?.toString());
+
+function placeTip() {
+    if (!active) return;
+    const anchor = active.getBoundingClientRect(), gap = 8;
+    const x = anchor.left + (hoverOffset ?? anchor.width / 2);
+    const rightEdge = document.documentElement.clientWidth - tip.offsetWidth - gap;
+    const below = anchor.bottom + gap, above = anchor.top - tip.offsetHeight - gap;
+    tip.style.left = Math.max(gap, Math.min(x - 12, rightEdge)) + "px";
+    tip.style.top = Math.max(gap, below + tip.offsetHeight < innerHeight - gap ? below : above) + "px";
+}
+function resetTip() {
+    clearTimeout(hideTimer);
+    active?.setAttribute("aria-expanded", "false");
+    active = null;
+    pinned = false;
+    tip.hidden = true;
+}
+function closeTip(restoreFocus = false) {
+    if (restoreFocus && tip.contains(document.activeElement)) active?.focus({ preventScroll: true });
+    if (tip.contains(getSelection()?.anchorNode)) getSelection().removeAllRanges();
+    resetTip();
+    if (pending) render(pending);
+}
+function showTip(marker, x) {
+    clearTimeout(hideTimer);
+    if (marker === active) return;
+    active?.setAttribute("aria-expanded", "false");
+    active = marker;
+    hoverOffset = x === undefined ? undefined : x - marker.getBoundingClientRect().left;
+    active.setAttribute("aria-expanded", "true");
+    tipText.textContent = marker.getAttribute("data-tip");
+    tipStatus.textContent = "";
+    tip.hidden = false;
+    placeTip();
+}
+function scheduleClose() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+        if (!active || pinned || active.matches(":hover, :focus") || tip.matches(":hover, :focus-within")) return;
+        if (hasSelection() && tip.contains(getSelection().anchorNode)) return;
+        closeTip();
+    }, 300);
+}
+app.addEventListener("pointerover", (event) => {
+    const marker = markerAt(event.target);
+    if (marker && !pinned && event.pointerType !== "touch") showTip(marker, event.clientX);
+});
+app.addEventListener("pointerout", (event) => {
+    if (active && markerAt(event.target) === active && markerAt(event.relatedTarget) !== active) scheduleClose();
+});
+app.addEventListener("focusin", (event) => {
+    const marker = markerAt(event.target);
+    if (marker && !pinned) showTip(marker);
+});
+app.addEventListener("focusout", (event) => {
+    if (markerAt(event.target)) {
+        if (active) scheduleClose();
+        else if (pending) queueMicrotask(() => pending && render(pending));
+    }
+    if (event.target.id === "file-role" && pending) queueMicrotask(() => pending && render(pending));
+});
+app.addEventListener("click", (event) => {
+    const marker = markerAt(event.target);
+    if (marker) {
+        showTip(marker, event.clientX);
+        pinned = true;
+    }
+});
+app.addEventListener("keydown", (event) => {
+    const marker = markerAt(event.target);
+    if (marker && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        showTip(marker);
+        pinned = true;
+        copy.focus();
+    }
+});
+tip.addEventListener("pointerenter", () => clearTimeout(hideTimer));
+tip.addEventListener("pointerleave", scheduleClose);
+tip.addEventListener("focusout", scheduleClose);
+document.getElementById("tip-close").onclick = (event) => closeTip(event.detail === 0);
+document.addEventListener("pointerdown", (event) => {
+    if (active && !tip.contains(event.target) && !markerAt(event.target)) closeTip();
+});
+document.addEventListener("keydown", (event) => {
+    if (active && event.key === "Escape") {
+        event.preventDefault();
+        closeTip(true);
+    }
+});
+document.addEventListener("selectionchange", () => {
+    if (hasSelection()) return;
+    if (active) scheduleClose();
+    else if (pending) render(pending);
+});
+addEventListener("resize", placeTip);
+addEventListener("scroll", placeTip, true);
+copy.onclick = async () => {
+    const marker = active;
+    try {
+        await navigator.clipboard.writeText(tipText.textContent);
+        if (active === marker) tipStatus.textContent = "Copied";
+    } catch {
+        if (active !== marker) return;
+        const selection = getSelection(), range = document.createRange();
+        range.selectNodeContents(tipText);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        tipStatus.textContent = "Text selected for copying";
+    }
+};
+
+function filterFiles() {
+    const control = document.getElementById("file-role");
+    if (!control) return;
+    control.value = fileRole;
+    let number = 0;
+    for (const row of app.querySelectorAll("[data-file-role]")) {
+        row.hidden = Boolean(fileRole && row.dataset.fileRole !== fileRole);
+        if (!row.hidden) row.cells[0].textContent = ++number;
+    }
+    const empty = document.getElementById("files-empty");
+    empty.hidden = number > 0;
+    if (!number) empty.cells[0].textContent = fileRole ? "No files for this role" : "No files yet";
+}
+app.addEventListener("change", (event) => {
+    if (event.target.id === "file-role") {
+        fileRole = event.target.value;
+        filterFiles();
+    }
+});
+
+function render(data) {
+    // Keep controls and selected text available while the user interacts with the dashboard.
+    const focused = document.activeElement;
+    if (data.session === shown && (active || markerAt(focused) || focused?.id === "file-role" || hasSelection())) {
+        pending = data;
+        return;
+    }
+    pending = undefined;
+    resetTip();
+    shown = data.session;
+    exportLink.hidden = !shown;
+    if (shown) exportLink.href = "/export?s=" + encodeURIComponent(shown);
+    const was = new Set([...app.querySelectorAll("details[open]")].map(x => x.dataset.k));
+    const left = [...app.querySelectorAll(".scroll")].map(x => x.scrollLeft);
+    app.innerHTML = data.html;
+    filterFiles();
+    for (const x of app.querySelectorAll("details")) x.open = was.has(x.dataset.k);
+    app.querySelectorAll(".scroll").forEach((x, i) => x.scrollLeft = left[i] ?? 0);
+}
+function open() {
+    es?.close();
+    es = new EventSource("/events?s=" + encodeURIComponent(pick.value));
+    es.onopen = () => {
+        live.textContent = "live";
+        document.body.classList.remove("lost");
+    };
+    es.onerror = () => {
+        if (document.body.classList.contains("lost")) return;
+        document.body.classList.add("lost");
+        live.textContent = "Not connected since " + new Date().toLocaleTimeString() + ". This is the last state it saw, not what happens now. Start .agentforge/trace again";
+    };
+    es.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.sessions) {
+            const previous = pick.value;
+            pick.innerHTML = data.sessions;
+            pick.value = previous;
+            if (pick.selectedIndex < 0) pick.selectedIndex = 0;
+        }
+        if (data.html !== undefined) render(data);
+    };
+}
+pick.onchange = open;
+open();`;
+const TIMELINE_TIP = `<div id="timeline-tip" class="timeline-tip" role="dialog" aria-label="Timeline activity" aria-describedby="tip-text" hidden><pre id="tip-text"></pre><div class="tip-actions"><button id="tip-copy" type="button">Copy</button><button id="tip-close" type="button">Close</button><span id="tip-status" class="dim" role="status"></span></div></div>`;
+const page = (body, script) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Agents, ${esc(basename(root))}</title><style>${STYLE}</style>${script ? `<header><span id="live">connecting</span><label>Session <select id="pick"><option value="">newest, follows by itself</option></select></label><span>${esc(basename(root))}</span><a id="export" class="export" download hidden>Export full activity</a></header>` : ""}<main id="app">${body}</main>${script ? TIMELINE_TIP : ""}${script}</html>`;
 
 // What went wrong since the last time somebody asked. A single failed check is normal work and not listed.
 function facts(agents) {
@@ -179,6 +455,7 @@ function facts(agents) {
 
 const age = (f) => Date.now() - (fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0);
 const sessions = () => (fs.existsSync(home) ? fs.readdirSync(home) : []).filter((f) => f.endsWith(".jsonl")).map((f) => join(home, f)).sort((a, b) => age(a) - age(b));
+const findSession = (id) => sessions().find((f) => basename(f, ".jsonl") === id);
 const team = (f) => fs.existsSync(join(f.replace(/\.jsonl$/, ""), "subagents"));
 // Stay with a session while it is busy, so two open sessions do not take turns on the screen.
 function newest(current) {
@@ -214,14 +491,25 @@ if (args.includes("--save")) {
 }
 
 const nonce = process.getBuiltinModule("node:crypto").randomBytes(16).toString("hex"), clients = new Set();
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
     // Only this computer, and only under its own name: a website cannot reach this page through a trick with DNS.
     if (!["localhost", "127.0.0.1"].includes((req.headers.host ?? "").replace(/:\d+$/, "")) || req.method !== "GET") return res.writeHead(403).end();
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/events") {
-        const s = url.searchParams.get("s"), c = { res, log: s ? sessions().find((f) => basename(f, ".jsonl") === s) : fixed, follows: !s && !fixed, last: "", tick: 0 };
+        const s = url.searchParams.get("s"), c = { res, log: s ? findSession(s) : fixed, follows: !s && !fixed, last: "", tick: 0 };
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
         clients.add(c); req.on("close", () => clients.delete(c)); return push(c);
+    }
+    if (url.pathname === "/export") {
+        try {
+            const id = url.searchParams.get("s"), log = id && findSession(id);
+            if (!log) return res.writeHead(404).end("Session unavailable.\n");
+            const body = await fullActivity(log), filename = `agentforge-${id.replace(/[^a-z0-9_-]/gi, "_")}-activity.txt`;
+            return res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "content-disposition": `attachment; filename="${filename}"`, "cache-control": "no-store" }).end(body);
+        } catch (e) {
+            console.error(`could not export the log: ${e.message}`);
+            return res.writeHead(e.code === "ENOENT" ? 404 : 500).end("Could not export this session.\n");
+        }
     }
     if (url.pathname !== "/") return res.writeHead(404).end();
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'` });
@@ -230,8 +518,11 @@ const server = http.createServer((req, res) => {
 function push(c) {
     try {
         if (c.follows) c.log = newest(c.log);
-        const html = content(c.log ? load(c.log) : []), send = {};
-        if (html !== c.last) send.html = c.last = html;
+        const agents = c.log ? load(c.log) : [], html = content(agents, true), session = agents.length ? basename(c.log, ".jsonl") : "", send = {};
+        if (html !== c.last || session !== c.session) {
+            send.html = c.last = html;
+            send.session = c.session = session;
+        }
         if (c.tick++ % 10 === 0) send.sessions = `<option value="">newest, follows by itself</option>` + sessions().slice(0, 20).map((f) => [f, title(f)]).filter(([, t]) => t).map(([f, t]) => `<option value="${esc(basename(f, ".jsonl"))}">${esc(t)}</option>`).join("");
         if (send.html || send.sessions) c.res.write(`data: ${JSON.stringify(send)}\n\n`);
     } catch (e) { console.error(`could not read the log: ${e.message}`); }

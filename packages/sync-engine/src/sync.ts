@@ -179,8 +179,8 @@ export class SyncEngine {
   }
 
   private async buildOp(row: OutboxRow): Promise<PushOp | null> {
-    if (row.type === 'delete') return { type: 'delete', opId: row.opId, itemId: row.itemId };
     const item = await this.d.library.row(row.itemId);
+    if (row.type === 'delete') return { type: 'delete', opId: row.opId, itemId: row.itemId, ...(item ? { baseRev: item.rev } : {}) };
     // A body that is only on the server (an image never opened here) still syncs flag changes, by its blob.
     if (!item || item.deleted || (!item.body && !item.blobKey && !item.chunks)) return null;
     const base = {
@@ -242,6 +242,8 @@ export class SyncEngine {
         report.pushed++;
         return;
       case 'conflict': {
+        // A delete says nothing about vault keys, so this can be the first sign of a newer one.
+        if (this.d.library.hasUnknownEpoch([result.current])) await this.d.onKeyringStale();
         const outcome = await this.d.library.resolveConflict(row.itemId, row.opId, result.current);
         this.d.log.info('conflict resolved', { itemId: row.itemId, outcome });
         report.conflicts++;

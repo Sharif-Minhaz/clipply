@@ -74,8 +74,11 @@ class FakeLibrary {
       saveBytes: async () => true,
       add: async () => ({ duplicate: false }),
       linkPreview: async () => null,
-      storage: async () => ({ count: this.items.length, bytes: 0, kept: 0, byKind: {} }),
+      storage: async () => ({ count: this.items.length, bytes: 0, kept: 0, byKind: {}, trash: { count: 0, bytes: 0 } }),
       clear: async () => 0,
+      restore: async () => {},
+      removeForGood: async () => {},
+      emptyTrash: async () => 0,
     };
   }
 }
@@ -160,7 +163,7 @@ describe('undo delete', () => {
     render(<ClipplyProvider client={lib.client()}><Screen /><UndoDelete className="" /></ClipplyProvider>);
     await user.click(within((await screen.findByText('grocery list')).closest('article')!).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
-    expect(screen.getByRole('status').textContent).toContain('Clip deleted');
+    expect(screen.getByRole('status').textContent).toContain('Clip moved to the trash');
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2));
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
@@ -169,7 +172,7 @@ describe('undo delete', () => {
     await user.click(screen.getByRole('button', { name: 'Select text item' }));
     await user.click(screen.getByRole('button', { name: 'Select link item' }));
     await user.click(screen.getByRole('button', { name: 'Delete selected' }));
-    expect(await screen.findByText('2 clips deleted')).toBeTruthy();
+    expect(await screen.findByText('2 clips moved to the trash')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2));
   });

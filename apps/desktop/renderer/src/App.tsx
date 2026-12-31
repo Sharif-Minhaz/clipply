@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import logo from './logo.png';
-import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star, TextQuote } from 'lucide-react';
-import { AddClip, AppVersion, ClipList, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, TEXT_KINDS, UndoDelete, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
+import { Clipboard, Images, Laptop, Pause, Play, Settings as SettingsIcon, Star, TextQuote, Trash } from 'lucide-react';
+import { AddClip, AppVersion, ClipList, FirstRunServerPrompt, ItemViewer, JoinRequestBanner, MEDIA_KINDS, Page, PendingApprovalsBadge, RepoLink, ScrollToTop, SearchStrip, SyncButton, TEXT_KINDS, TrashPanel, UndoDelete, UpdateNotice, useDeviceNames, usePendingApprovals } from '@clipply/ui';
 import type { ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
 
@@ -11,13 +11,14 @@ import { PasscodeLock } from './Passcode';
 import { SettingsScreen } from './SettingsScreen';
 import { VaultProblem } from './VaultProblem';
 
-type Tab = 'clipboard' | 'favorites' | 'snippets' | 'media' | 'devices' | 'settings';
+type Tab = 'clipboard' | 'favorites' | 'snippets' | 'media' | 'trash' | 'devices' | 'settings';
 
 const NAV: Array<{ tab: Tab; label: string; icon: typeof Clipboard }> = [
   { tab: 'clipboard', label: 'Clipboard', icon: Clipboard },
   { tab: 'favorites', label: 'Favorites', icon: Star },
   { tab: 'snippets', label: 'Snippets', icon: TextQuote },
   { tab: 'media', label: 'Media', icon: Images },
+  { tab: 'trash', label: 'Trash', icon: Trash },
   { tab: 'devices', label: 'Devices', icon: Laptop },
   { tab: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
@@ -106,6 +107,7 @@ function Shell({ status, refresh }: { status: DesktopStatus; refresh: () => void
         {tab === 'favorites' && <HistoryScreen censor={status.censorScreenshots} base={{ favorite: true, snippet: false }} empty="Star a clip to keep it here for quick access." />}
         {tab === 'snippets' && <HistoryScreen key="snippets" censor={false} base={{ snippet: true }} add empty="Save text you use often, such as an address or a reply. Add one here, or choose Save as snippet in the menu of any text clip." />}
         {tab === 'media' && <HistoryScreen censor={status.censorScreenshots} base={{ kinds: MEDIA_KINDS }} grid empty="No images or files yet. Copy an image or add a file and it shows up here." />}
+        {tab === 'trash' && <Page title="Trash"><TrashPanel censor={status.censorScreenshots} /></Page>}
         {tab === 'devices' && <DevicesScreen />}
         {tab === 'settings' && <SettingsScreen status={status} onChanged={refresh} />}
       </main>

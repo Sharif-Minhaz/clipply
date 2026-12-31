@@ -17,8 +17,11 @@ export const PushOp = z.discriminatedUnion('type', [
     baseRev: Rev,
     item: EncryptedItem,
   }),
-  /** Delete wins over concurrent edits, so it carries no baseRev. */
-  z.object({ type: z.literal('delete'), opId: Id, itemId: Id }),
+  /**
+   * Deletes for good. `baseRev`: the revision the client saw; a newer one -> conflict, so a device that was away
+   * cannot delete a clip restored or changed meanwhile. Apps from before the trash leave it out: their delete always wins.
+   */
+  z.object({ type: z.literal('delete'), opId: Id, itemId: Id, baseRev: Rev.optional() }),
 ]);
 export type PushOp = z.infer<typeof PushOp>;
 

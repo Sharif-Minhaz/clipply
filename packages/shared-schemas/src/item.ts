@@ -38,6 +38,11 @@ export const ItemMeta = z.object({
   snippet: z.boolean().optional(),
   /** The clip deletes itself at this time. Every device running Clipply does it; the server cannot read this. */
   expiresAt: Millis.optional(),
+  /**
+   * In the trash since this time; every device deletes it for good a while later (sync-engine's TRASH_MS). An app
+   * from before the trash shows the clip as a normal one, and takes it out of the trash when it changes it.
+   */
+  trashedAt: Millis.optional(),
 });
 export type ItemMeta = z.infer<typeof ItemMeta>;
 

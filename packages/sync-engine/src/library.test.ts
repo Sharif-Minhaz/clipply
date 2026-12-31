@@ -165,6 +165,25 @@ describe('ClipLibrary', () => {
     await expect(lib.setFlags(image!.id, { snippet: true })).rejects.toThrow('only text');
   });
 
+  it('trashes and restores once, however often and at the same time it is asked, and leaves other clips alone', async () => {
+    const id = await add('asked twenty times');
+    const other = await add('never deleted');
+    await Promise.all(Array.from({ length: 20 }, () => lib.trash([id, id, 'missing'])));
+    const { trashedAt } = lib.get(id)!.meta;
+    clock += 86_400_000;
+    // Deleting it again does not start its 7 days anew.
+    await lib.trash([id]);
+    expect(lib.get(id)!.meta.trashedAt).toBe(trashedAt);
+    const { createdAt } = lib.get(other)!.meta;
+    await Promise.all(Array.from({ length: 20 }, () => lib.restore([id, other])));
+    expect(lib.get(other)!.meta.createdAt).toBe(createdAt);
+    expect(lib.list().map((v) => v.id)).toEqual([id, other]);
+    expect(await lib.emptyTrash([id, other])).toBe(0);
+    expect(await lib.emptyTrash()).toBe(0);
+    await lib.trash([]);
+    expect(lib.list()).toHaveLength(2);
+  });
+
   it('deletes a clip when its time is up, hides it from that moment, and leaves it out of backups', async () => {
     const id = await add('code 493 201');
     const kept = await add('kept');
@@ -365,6 +384,49 @@ describe('pulling a page of changes', () => {
     expect(fresh.hasUnknownEpoch(page)).toBe(false);
     expect(fresh.hasUnknownEpoch([{ ...page[0]!, item: { ...page[0]!.item, keyEpoch: 99 } }])).toBe(true);
   });
+
+  it('does not take a clip in the trash for a duplicate, whichever of the two comes first in the page', async () => {
+    const otherDb = openTestDb();
+    await migrate(otherDb);
+    const other = new ClipLibrary({ db: otherDb, keyring: () => ring, deviceId: DEVICE, now: () => clock++ });
+    for (const [text, trashedFirst] of [['one', true], ['two', false]] as const) {
+      const trashed = await serverItem(other, otherDb, text, trashedFirst ? 1 : 2);
+      await other.trash([trashed.item.id]);
+      trashed.item.meta = toB64((await itemRepo(otherDb).get(trashed.item.id))!.meta);
+      const thirdDb = openTestDb();
+      await migrate(thirdDb);
+      const live = await serverItem(new ClipLibrary({ db: thirdDb, keyring: () => ring, deviceId: DEVICE }), thirdDb, text, trashedFirst ? 2 : 1);
+      await lib.applyRemotePage(trashedFirst ? [trashed, live] : [live, trashed]);
+      expect(lib.list({ query: text }).map((v) => v.id)).toEqual([live.item.id]);
+      expect(lib.list({ query: text, trashed: true }).map((v) => v.id)).toEqual([trashed.item.id]);
+    }
+    expect(await outboxRepo(db).pendingCount()).toBe(0);
+  });
+
+  it('builds a delete on the revision of a push that was still under way', async () => {
+    const id = (await lib.capture({ type: 'text', text: 'in flight' }))!.id;
+    await lib.ackPush(id, (await outboxRepo(db).forItem(id))!.opId, 1, 1);
+    await lib.setFlags(id, { title: 'on its way' });
+    const { opId } = (await outboxRepo(db).forItem(id))!;
+    await lib.remove([id]);
+    await lib.ackPush(id, opId, 2, 5);
+    expect(await lib.row(id)).toMatchObject({ deleted: true, rev: 2, seq: 5 });
+    expect((await outboxRepo(db).forItem(id))?.type).toBe('delete');
+  });
+
+  it('keeps a restored clip out of the trash in a merge, although the restoring device has a slow clock', async () => {
+    const id = (await lib.capture({ type: 'text', text: 'two clocks' }))!.id;
+    await lib.ackPush(id, (await outboxRepo(db).forItem(id))!.opId, 1, 1);
+    clock = 900_000;
+    await lib.trash([id]);
+    const row = (await lib.row(id))!;
+    const inTrash: ServerItem = { deleted: false, rev: 2, seq: 2, updatedAt: 1, item: { id, encVersion: 1, keyEpoch: row.keyEpoch, dek: toB64(row.dek), meta: toB64(row.meta), body: toB64(row.body!) } };
+    clock = 5_000;
+    await lib.restore([id]);
+    expect(await lib.resolveConflict(id, (await outboxRepo(db).forItem(id))!.opId, inTrash)).toBe('merged');
+    expect(lib.list().map((v) => v.id)).toEqual([id]);
+    expect(lib.list({ trashed: true })).toEqual([]);
+  });
 });
 
 describe('encrypted backup', () => {
@@ -475,7 +537,9 @@ describe('text recognition', () => {
     expect(await ocr.recognize(id)).toBe(long.trim());
     expect(ocr.get(id)?.meta.ocr).toBe(fitMetaOcr(long));
     expect(await ocr.readOcr(id)).toBe(fitOcr(long));
-    await ocr.setFlags(id, { title: 'শ'.repeat(200) });
+    await ocr.setFlags(id, { title: 'শ'.repeat(200), expiresAt: 1_800_000_000_000 });
+    clock = 1_790_000_000_000;
+    await ocr.trash([id]);
     const row = (await itemRepo(db).get(id))!;
     expect(EncryptedItem.shape.meta.safeParse(toB64(row.meta)).success).toBe(true);
     expect(EncryptedItem.shape.ocr.safeParse(toB64(row.ocr!)).success).toBe(true);

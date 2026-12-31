@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppVersion, BackupPanel, buttonClass, CensorScreenshotsRow, friendlyError, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, UpdatePanel } from '@clipply/ui';
+import { AppVersion, BackupPanel, buttonClass, CensorScreenshotsRow, friendlyError, Page, OCR_LANGUAGES_NOTE, OcrLanguageRows, selectClass, ServerSettings, SettingRow, SettingsSection, SimilarPanel, StoragePanel, SwitchRow, ThemeSwitcher, TrashRow, UpdatePanel } from '@clipply/ui';
 
 import type { MobileSettings, Runtime } from '../services/runtime';
 
@@ -42,6 +42,7 @@ export function SettingsScreen({ rt }: { rt: Runtime }) {
           </select>
         </SettingRow>
         <StoragePanel />
+        <TrashRow censor={s.censorScreenshots} />
         <SimilarPanel />
       </SettingsSection>
       <SettingsSection title="App lock">

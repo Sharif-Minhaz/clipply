@@ -431,7 +431,10 @@ export async function boot(): Promise<Runtime> {
       if (!res) throw new Error('nothing to add: the text is empty');
       return { duplicate: res.duplicate };
     },
-    remove: (ids) => library.remove(ids),
+    remove: (ids) => library.trash(ids),
+    restore: (ids) => library.restore(ids),
+    removeForGood: async (ids) => void (await library.emptyTrash(ids)),
+    emptyTrash: () => library.emptyTrash(),
     storage: async () => library.stats(),
     clear: (kinds) => library.clear(kinds),
   };

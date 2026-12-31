@@ -20,5 +20,6 @@ export { TEXT_KINDS } from '@clipply/sync-engine/flags';
 export * from './add';
 export * from './updates';
 export { UndoDelete } from './undo';
+export { TrashPanel, TrashRow } from './trash';
 export { LockScreen } from './lock';
 export { blanksIn } from './blanks';

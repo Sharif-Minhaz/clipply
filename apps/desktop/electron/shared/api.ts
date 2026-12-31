@@ -27,6 +27,9 @@ export const CH = {
   add: 'clips:add',
   remove: 'clips:remove',
   clear: 'clips:clear',
+  restore: 'trash:restore',
+  removeForGood: 'trash:remove',
+  emptyTrash: 'trash:empty',
   storage: 'clips:storage',
   exportBackup: 'clips:export-backup',
   importBackup: 'clips:import-backup',
@@ -129,6 +132,9 @@ export interface DesktopApi {
   add(input: ManualInput): Promise<{ duplicate: boolean }>;
   remove(ids: readonly string[]): Promise<void>;
   clear(kinds?: readonly ClipKind[]): Promise<number>;
+  restore(ids: readonly string[]): Promise<void>;
+  removeForGood(ids: readonly string[]): Promise<void>;
+  emptyTrash(): Promise<number>;
   storage(): Promise<StorageStats>;
   /** null when the user cancelled the file dialog. */
   exportBackup(passphrase: string): Promise<{ count: number; skipped: number } | null>;

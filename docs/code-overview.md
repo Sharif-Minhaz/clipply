@@ -188,7 +188,7 @@ vercel.ts (cached MongoClient + app per warm instance)  |  local.ts (dev)
 
 | Class / module | What it owns |
 |---|---|
-| `ClipLibrary` ([library.ts](../packages/sync-engine/src/library.ts)) | The only place plaintext ↔ ciphertext happens for history: `capture`, `add`, `edit`, `setFlags`, `remove`, `list`/search over an in-memory decrypted index, retention. Each write = item + outbox in one transaction |
+| `ClipLibrary` ([library.ts](../packages/sync-engine/src/library.ts)) | The only place plaintext ↔ ciphertext happens for history: `capture`, `add`, `edit`, `setFlags`, `trash`, `restore`, `emptyTrash`, `remove` (for good), `list`/search over an in-memory decrypted index, retention. Each write = item + outbox in one transaction |
 | `SyncEngine` ([sync.ts](../packages/sync-engine/src/sync.ts)) | `sync()` = push outbox, then pull from cursor. One run at a time, every step idempotent, exponential backoff. `syncIfNeeded()` checks `/sync/head` first |
 | `AccountController` ([account.ts](../packages/sync-engine/src/account.ts)) | Sign-in, session refresh, device registration, vault create/approve/accept/recover/rotate, scheduler (60 s probe + 2 s debounce after local changes) |
 | vault protocol ([vault.ts](../packages/sync-engine/src/vault.ts)) | `createAccountVault`, `enrollmentCodeFor`, `approveDevice`, `acceptEnrollment`, `recoverVault`, `revokeAndRotate`, `replaceRecoveryKey`, `refreshKeyring` |

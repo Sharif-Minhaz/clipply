@@ -16,11 +16,13 @@ export interface IpcMainLike {
 }
 
 const Id = z.uuid();
+const Ids = z.array(Id).min(1).max(1000);
 const Filter = z.object({
   kinds: z.array(ClipKind).max(6).optional(),
   pinned: z.boolean().optional(),
   favorite: z.boolean().optional(),
   snippet: z.boolean().optional(),
+  trashed: z.boolean().optional(),
   devices: z.array(Id).max(10_000).optional(),
   notDevices: z.array(Id).max(10_000).optional(),
   from: Millis.optional(),
@@ -115,7 +117,7 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.body, z.tuple([Id]), (id) => lib().readBody(id));
   handle(CH.copy, z.tuple([Id]), (id) => core().copy(id));
   handle(CH.copyText, z.tuple([Text.min(1)]), (text) => core().copyText(text));
-  handle(CH.pasteInOrder, z.tuple([z.array(Id).min(1).max(1000)]), (ids) => d.pasteInOrder(ids));
+  handle(CH.pasteInOrder, z.tuple([Ids]), (ids) => d.pasteInOrder(ids));
   handle(CH.share, z.tuple([Id]), (id) => acct().shareClip(id));
   handle(CH.copyImage, z.tuple([Png]), (png) => core().copyImage(png));
   handle(CH.recognize, z.tuple([Id, OcrLanguages.optional()]), (id, languages) => lib().recognize(id, languages));
@@ -130,7 +132,10 @@ export function registerIpc(d: IpcDeps): void {
   handle(CH.flags, z.tuple([Id, Flags]), (id, flags) => lib().setFlags(id, flags));
   handle(CH.edit, z.tuple([Id, Text]), (id, text) => lib().editText(id, text));
   handle(CH.add, z.tuple([ManualInput]), (input) => core().add(input));
-  handle(CH.remove, z.tuple([z.array(Id).min(1).max(1000)]), (ids) => lib().remove(ids));
+  handle(CH.remove, z.tuple([Ids]), (ids) => lib().trash(ids));
+  handle(CH.restore, z.tuple([Ids]), (ids) => lib().restore(ids));
+  handle(CH.removeForGood, z.tuple([Ids]), async (ids) => void (await lib().emptyTrash(ids)));
+  handle(CH.emptyTrash, z.tuple([]), () => lib().emptyTrash());
   handle(CH.clear, z.tuple([z.array(ClipKind).max(6).optional()]), (kinds) => lib().clear(kinds));
   handle(CH.storage, z.tuple([]), () => lib().stats());
   handle(CH.exportBackup, z.tuple([Passphrase]), async (passphrase) => {
