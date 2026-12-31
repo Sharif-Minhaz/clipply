@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { Star } from 'lucide-react';
 import type { ClipView } from '@clipply/sync-engine';
+import { isFavorite } from '@clipply/sync-engine/flags';
 
 import { useClipply, type ClipplyClient } from './client';
-import { isFavorite, KIND_LABEL } from './components';
+import { KIND_LABEL } from './components';
 import { FullDialog } from './fullDialog';
 import { busyClick, useThumbUrl } from './hooks';
 import { buttonClass } from './settings';

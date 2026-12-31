@@ -1,5 +1,5 @@
 import type { ClipLibrary } from '@clipply/sync-engine';
-import { TEXT_KINDS } from '@clipply/sync-engine/flags';
+import { deletesAt, TEXT_KINDS } from '@clipply/sync-engine/flags';
 import { blanksIn } from '@clipply/ui/blanks';
 
 import type { WidgetItem } from './native';
@@ -18,7 +18,7 @@ export async function widgetItems(library: Pick<ClipLibrary, 'page' | 'plainText
     const items: WidgetItem[] = [];
     for (const { id, meta, preview } of library.page({ kinds: [...TEXT_KINDS], snippet, limit: count * 2 }).items) {
       if (items.length === count) break;
-      if (meta.expiresAt !== undefined || meta.size > MAX_CHARS) continue;
+      if (deletesAt(meta) !== undefined || meta.size > MAX_CHARS) continue;
       const text = await library.plainText(id);
       if (!text.trim() || (snippet && blanksIn(text).length > 0)) continue;
       items.push({ id, text, label: (meta.title ?? preview).trim().slice(0, LABEL_CHARS) });

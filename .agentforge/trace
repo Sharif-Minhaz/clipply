@@ -62,7 +62,8 @@ function follow(file, name, call) {
             if (b.type === "tool_use") {
                 if (b.id && a.byId.has(b.id)) continue; // Claude can log an assistant tool call more than once
                 const i = b.input ?? {}, kind = HELPER.test(b.name) ? "helper" : WRITES.test(b.name) ? "write" : b.name === "Bash" && CHECK.test(i.command ?? "") ? "check" : "look";
-                const s = { id: b.id, kind, name: b.name, what: String(i.command ?? i.file_path ?? i.notebook_path ?? i.description ?? i.pattern ?? i.skill ?? ""), file: i.file_path ?? i.notebook_path, from: t, to: 0 };
+                const s = { id: b.id, kind, name: b.name, what: String(i.command ?? i.file_path ?? i.notebook_path ?? i.description ?? i.pattern ?? i.skill ?? ""), file: i.file_path ?? i.notebook_path, wrote: [], from: t, to: 0 };
+                if (kind === "write" && s.file) s.wrote.push({ file: s.file });
                 a.byId.set(b.id, s); a.steps.push(s);
                 if (b.name === HANDBACK && i.message) a.report = String(i.message);
             }
@@ -72,11 +73,52 @@ function follow(file, name, call) {
                 if (s.name === HANDBACK && !b.is_error) a.ended = true; // until somebody gives it more work: any later line says it goes on
                 if (s.kind === "check") s.result = /^(PASS|FAIL)[^\n]*/m.exec(said)?.[0] ?? (s.bad ? "failed" : OURS.test(s.what) ? "" : "passed"); // ours always says PASS or FAIL: without it somebody hid the answer
                 const detail = l.toolUseResult;
-                if (s.kind === "write" && !b.is_error && (!detail?.filePath || detail.filePath === s.file)) s.changes = lineChanges(detail) ?? s.changes;
+                if (s.kind === "write" && !b.is_error && s.wrote.length && (!detail?.filePath || detail.filePath === s.file)) s.wrote[0].changes = lineChanges(detail) ?? s.wrote[0].changes;
+                if (s.name === "Bash") s.diff = detail?.bashEditDiff;
             }
         }
     }
     return a;
+}
+// Files written by a Bash command. Claude Code logs them for some commands only. For the others the time a file was last saved tells it:
+// while the command ran, and the command names the file. A file saved again later is then no longer found for the earlier command.
+let disk = { at: 0, files: [] };
+function savedFiles(since) { // of this project, without what Git ignores
+    if (disk.at > since) return disk.files;
+    const at = Date.now(), listed = spawnSync("git", ["ls-files", "-coz", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).stdout ?? "";
+    const files = [...new Set(listed.split("\0"))].filter(Boolean).map((name) => {
+        const file = join(root, name), stat = fs.lstatSync(file, { throwIfNoEntry: false });
+        return { file, name: basename(name), saved: stat?.isFile() ? stat.mtimeMs : 0 };
+    });
+    disk = { at, files };
+    return files;
+}
+function ignored(files) {
+    const inside = files.filter((f) => f.startsWith(`${root}/`));
+    if (!inside.length) return new Set();
+    return new Set(spawnSync("git", ["check-ignore", "-z", "--stdin"], { cwd: root, input: inside.join("\0"), encoding: "utf8", maxBuffer: 1 << 28 }).stdout?.split("\0"));
+}
+function findBashWrites(agents) {
+    const main = agents[0], steps = agents.flatMap((a) => a.steps), fresh = steps.filter((s) => s.name === "Bash" && s.to && !s.looked);
+    if (!main || !fresh.length) return;
+    const logged = fresh.flatMap(({ diff }) => [...(diff?.files ?? []).map((f) => f.filePath), ...(diff?.changedFiles ?? [])]), skip = ignored([...new Set(logged)]);
+    for (const s of fresh) {
+        s.looked = true;
+        const hunks = new Map((s.diff?.files ?? []).map((f) => [f.filePath, f.hunks]));
+        for (const file of new Set([...hunks.keys(), ...(s.diff?.changedFiles ?? [])])) {
+            if (!skip.has(file)) s.wrote.push({ file, changes: hunks.get(file)?.length ? lineChanges({ structuredPatch: hunks.get(file) }) : undefined });
+        }
+        s.guess = !s.diff || s.diff.unavailable === true;
+    }
+    if (!fresh.some((s) => s.guess)) return;
+    const first = Math.min(...fresh.map((s) => s.from)), last = Math.max(...fresh.map((s) => s.to));
+    for (const { file, name, saved } of savedFiles(last)) {
+        if (saved < first || saved > last) continue;
+        const during = steps.filter((s) => s.to && s.from <= saved && saved <= s.to);
+        if (during.some((s) => s.wrote.some((w) => w.file === file))) continue; // known for sure, or found before
+        const by = during.filter((s) => s.guess && s.what.includes(name)).sort((a, b) => a.to - a.from - (b.to - b.from))[0]; // the shortest: a long one may only have read it
+        by?.wrote.push({ file });
+    }
 }
 const QUIET = 5 * 60000; // no new line for this long: probably closed or waiting for you
 function helperLogs(log) {
@@ -97,6 +139,7 @@ function load(log) {
     helpers.sort((a, b) => a.from - b.from);
     main.name = helpers.length ? "Manager" : "One agent"; main.role = "manager";
     const agents = main.to ? [main, ...helpers] : [];
+    findBashWrites(agents);
     for (const a of helpers) {
         a.by = Math.max(0, agents.findIndex((p) => p.byId.has(a.call)));
         a.role = /\bevaluat/i.test(a.name) ? "evaluator" : /\btester\b|\brequest tests?\b/i.test(a.name) || (/^(write|add|create)\b.*\btests?\b/i.test(a.name) && !/\b(and|build|implement|fix)\b/i.test(a.name)) ? "tester" : /\b(test(er|ing)?|review(er)?|critic|break|verify|audit|attack)\b/i.test(a.name) && !/\b(build|implement|write|add|create|program)/i.test(a.name) ? "tester" : "programmer";
@@ -172,11 +215,11 @@ function content(agents, interactive = false) {
         svg += `<text class="tick" x="0" y="${row + (hasThread ? 20 : 13)}">${elapsed}</text>`;
         svg += marker("rect", `class="life ${a.role}" x="${x(a.from)}" y="${row - 3}" width="${Math.max(3, x(a.until) - x(a.from))}" height="6" rx="3"`, `${agentTitle(a)}: ${elapsed}, ${a.steps.length} steps`);
         for (const s of a.steps) {
-            if (s.kind === "look" || s.kind === "helper") continue;
-            if (s.kind === "write") {
-                const path = String(s.file ?? s.what), file = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
-                svg += marker("rect", `class="write ${a.role}" x="${x(s.from) - 4}" y="${row - 9}" width="8" height="18" rx="2"`, `wrote ${file}`);
-            } else {
+            if (s.wrote.length) {
+                const names = s.wrote.map(({ file }) => file.startsWith(`${root}/`) ? file.slice(root.length + 1) : file), more = names.length - 20;
+                svg += marker("rect", `class="write ${a.role}" x="${x(s.from) - 4}" y="${row - 9}" width="8" height="18" rx="2"`, `wrote ${names.slice(0, 20).join("\n")}${more > 0 ? `\nand ${more} more` : ""}`);
+            }
+            if (s.kind === "check") {
                 const at = x(s.to || a.until), status = mark(s)[0];
                 svg += marker("g", `class="${status}"`, `${s.what}\n${s.result || (s.to ? "ended, but its result is not in the answer" : "running")}`, `<circle cx="${at}" cy="${row}" r="8"/><text x="${at}" y="${row + 4}" text-anchor="middle">${mark(s)[1]}</text>`);
             }
@@ -184,23 +227,22 @@ function content(agents, interactive = false) {
         if (a.state === "working") svg += `<circle class="pulse ${a.role}" cx="${x(a.until)}" cy="${y(i)}" r="6"/>`;
     });
     const files = new Map();
-    for (const a of agents) for (const s of a.steps) {
-        if (s.kind !== "write" || !s.file) continue;
-        const writers = files.get(s.file) ?? new Map(), total = writers.get(a) ?? { times: 0, recorded: 0, added: 0, removed: 0 };
+    for (const a of agents) for (const { file, changes } of a.steps.flatMap((s) => s.wrote)) {
+        const writers = files.get(file) ?? new Map(), total = writers.get(a) ?? { times: 0, recorded: 0, added: 0, removed: 0 };
         total.times++;
-        if (s.changes) {
+        if (changes) {
             total.recorded++;
-            total.added += s.changes.added;
-            total.removed += s.changes.removed;
+            total.added += changes.added;
+            total.removed += changes.removed;
         }
         writers.set(a, total);
-        files.set(s.file, writers);
+        files.set(file, writers);
     }
     const fileRows = [...files].flatMap(([file, writers]) => [...writers].map(([a, total]) => ({ file, a, total })));
-    const fileFilter = `<div class="file-filter"><label for="file-role">Role</label> <select id="file-role"><option value="">All</option>${Object.entries(ROLE_LABELS).map(([role, name]) => `<option value="${role}">${name}</option>`).join("")}</select></div>`;
+    const fileFilter = `<div class="file-filter"><label for="file-role">Role</label> <select id="file-role"><option value="">All</option>${Object.entries(ROLE_LABELS).map(([role, name]) => `<option value="${role}">${role === "manager" ? agents[0].name : name}</option>`).join("")}</select></div>`;
     const changes = ({ times, recorded, added, removed }) => recorded ? `<span class="changes"><b class="good">+${added}</b> <span class="dim">|</span> <b class="bad">-${removed}</b>${recorded < times ? ` <span class="dim" title="Changes recorded for ${recorded} of ${times} writes">partial</span>` : ""}</span>` : '<span class="dim" title="Line changes unavailable">—</span>';
     const checks = (a) => a.steps.filter((s) => s.kind === "check"), many = [...files].filter(([, by]) => by.size > 1), working = agents.filter((a) => a.state === "working").length;
-    const wrote = (a) => new Set(a.steps.filter((s) => s.kind === "write" && s.file).map((s) => s.file)).size;
+    const wrote = (a) => new Set(a.steps.flatMap((s) => s.wrote.map((w) => w.file))).size;
     const rows = agents.map((a) => `<tr><td>${agentLabel(a)}</td><td class="${a.state}">${a.state}</td><td class="now">${a.now ? `<code>${esc(cut(a.now, 90))}</code>` : `<span class="dim">${esc(cut(a.report.split("\n").find((l) => l.trim()) ?? "", 90))}</span>`}</td><td>${wrote(a)}</td><td>${checks(a).length}${checks(a).at(-1)?.to ? ` <b class="${mark(checks(a).at(-1))[0]}">${mark(checks(a).at(-1))[1]}</b>` : ""}</td><td>${big(a.tokens)}</td><td>${time(a.until - a.from)}</td></tr>`).join("");
     const list = (items) => `<ul>${items.map((s) => `<li>${s}</li>`).join("")}</ul>`;
     const cards = agents.map((a, i) => `<section><h3>${agentLabel(a)}</h3><p class="dim">${esc(a.model)}, ${a.steps.length} steps, ${big(a.out)} tokens written</p>
@@ -441,7 +483,7 @@ function facts(agents) {
         if (caught.size && a.role !== "manager") also.push(`${a.name}: failing tests on the way:\n    ${[...caught].slice(0, 8).join("\n    ")}`);
         if (a !== main && (a.state === "stopped" || !a.report)) add("stopped without an answer");
         if (a !== main && /^\W*BLOCKED/m.test(a.report)) add(`blocked: ${cut(a.report.trim(), 500)}`);
-        for (const s of steps) if (s.kind === "write" && s.file) writers.set(s.file, (writers.get(s.file) ?? new Map()).set(a.name, (writers.get(s.file)?.get(a.name) ?? 0) + 1));
+        for (const { file } of steps.flatMap((s) => s.wrote)) writers.set(file, (writers.get(file) ?? new Map()).set(a.name, (writers.get(file)?.get(a.name) ?? 0) + 1));
     }
     for (const [f, by] of writers) if (!f.includes(".agentforge/")) {
         if (by.size > 1) (/\.test\./.test(f) ? also : wrong).push(`${short(f)}: written by ${[...by.keys()].join(" and ")}`);
@@ -453,8 +495,28 @@ function facts(agents) {
     return { wrong, also, text: head.join("\n") + (list("Went wrong:", wrong) || "\n\nNothing went wrong.") + list("Also seen:", also) };
 }
 
-const age = (f) => Date.now() - (fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0);
-const sessions = () => (fs.existsSync(home) ? fs.readdirSync(home) : []).filter((f) => f.endsWith(".jsonl")).map((f) => join(home, f)).sort((a, b) => age(a) - age(b));
+// When somebody last said or did something in a log. Not the time of the file: Claude Code also adds lines without a message to old sessions.
+const messages = new Map();
+function lastMessage(file) {
+    const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0, before = messages.get(file);
+    if (!size || before?.size === size) return before?.at ?? 0;
+    const fd = fs.openSync(file, "r");
+    let at = 0;
+    for (let span = 1 << 16, from = size; !at && from > 0; span *= 4) { // from the end, because logs get long
+        from = Math.max(0, size - span);
+        const buf = Buffer.alloc(size - from);
+        fs.readSync(fd, buf, 0, buf.length, from);
+        for (const line of buf.toString("utf8").split("\n")) {
+            let l; try { l = JSON.parse(line); } catch { continue; }
+            if (l?.message) at = Math.max(at, Date.parse(l.timestamp) || 0);
+        }
+    }
+    fs.closeSync(fd);
+    messages.set(file, { size, at });
+    return at;
+}
+const age = (f) => Date.now() - Math.max(...[f, ...helperLogs(f)].map(lastMessage));
+const sessions = () => (fs.existsSync(home) ? fs.readdirSync(home) : []).filter((f) => f.endsWith(".jsonl")).map((f) => join(home, f)).map((f) => [f, age(f)]).sort((a, b) => a[1] - b[1]).map(([f]) => f);
 const findSession = (id) => sessions().find((f) => basename(f, ".jsonl") === id);
 const team = (f) => fs.existsSync(join(f.replace(/\.jsonl$/, ""), "subagents"));
 // Stay with a session while it is busy, so two open sessions do not take turns on the screen.
@@ -470,7 +532,7 @@ const own = join(home, `${process.env.CLAUDE_CODE_SESSION_ID}.jsonl`);
 if (args.includes("--after")) { // verify asks this after a pass, because agents forget to look: is there something to learn?
     const last = fs.existsSync(own) ? follow(own, "").later.at(-1) : undefined, saved = fs.statSync(join(root, ".agentforge/lessons.md"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
     if (last && last.at > saved && /\b(not|never|always|wrong|instead|must|every|don'?t|shouldn'?t|no longer)\b|^no\b/i.test(last.said))
-        console.log(`LEARN: the owner said "${cut(last.said.replace(/\s+/g, " "), 200)}". Two questions before you answer. 1. Does it go for more than this one place here? Then add a line under "## Learned" in .agentforge/lessons.md: "- [area] what goes wrong -> what to do (${new Date().toISOString().slice(0, 10)}) seen 1". 2. Would it hit other projects too, because a library, format, tool or platform behaves that way? Then write the case described under "## Shared" there, also when a test here covers it now. If neither, or if you are a helper, ignore this.`);
+        console.log(`LEARN: the owner said "${cut(last.said.replace(/\s+/g, " "), 200)}". Two questions before you answer. 1. Does it go for more than this one place here? Then add a line under "## Learned" in .agentforge/lessons.md: "- [area] what goes wrong -> what to do (${new Date().toISOString().slice(0, 10)}) seen 1". 2. Would it still help in a project with another language and other libraries: a principle, a better way to work with agents, a fault in this kit? Then write the case described under "## Shared" there. Never for a trap of a library, file format, service or framework: that stays in this project. If neither, or if you are a helper, ignore this.`);
     if (args.includes("task") && fs.existsSync(own) && team(own)) {
         const agents = load(own), { wrong, also } = facts(agents);
         if (wrong.length && agents.length > 1) console.log(`TEAM: this went wrong. If you lead the team, do step 5, Learn, of .agentforge/team.md with it:\n${[...wrong, ...also].map((s) => `- ${s}`).join("\n")}`);

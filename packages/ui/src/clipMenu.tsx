@@ -1,7 +1,7 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { Link, Pencil, QrCode, TextQuote, Timer, TimerOff } from 'lucide-react';
 import type { ClipFlags, ClipView } from '@clipply/sync-engine';
-import { TEXT_KINDS } from '@clipply/sync-engine/flags';
+import { isFavorite, TEXT_KINDS } from '@clipply/sync-engine/flags';
 
 import { useClipply } from './client';
 import { MenuSheet, Sheet, type SheetItem } from './menuSheet';
@@ -41,8 +41,8 @@ export function useClipMenu({ id, meta, preview }: Pick<ClipView, 'id' | 'meta' 
           ...(TEXT_KINDS.has(meta.kind)
             ? [{ label: meta.snippet ? 'Move back to history' : 'Save as snippet', icon: TextQuote, run: () => set({ snippet: !meta.snippet }) }]
             : []),
-          // A snippet is there to stay.
-          ...(meta.snippet ? [] : [{ label: expires ? 'Change when it deletes itself' : 'Delete itself after…', icon: Timer, run: () => setMode('expiry') }]),
+          // A favorite is there to stay, and every snippet is one.
+          ...(isFavorite(meta) ? [] : [{ label: expires ? 'Change when it deletes itself' : 'Delete itself after…', icon: Timer, run: () => setMode('expiry') }]),
           ...(TEXT_KINDS.has(meta.kind)
             ? [
                 { label: 'Show as QR code', icon: QrCode, run: () => setMode('qr') },

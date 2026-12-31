@@ -32,9 +32,12 @@ export interface ListFilter {
   limit?: number;
 }
 
+/** Kept until a person deletes it: nothing automatic removes it. Pinning is retired; a pinned clip counts as a favorite. */
+export const isFavorite = (meta: Pick<ItemMeta, 'favorite' | 'pinned'>): boolean => meta.favorite || meta.pinned;
+
 export const TEXT_KINDS: ReadonlySet<ClipKind> = new Set(['text', 'url', 'code', 'html']);
 
-/** `meta` with `flags` applied. The one place that keeps the rules: a snippet is text, is always a favorite, and never expires. */
+/** `meta` with `flags` applied. The one place that keeps the rules: a snippet is text and always a favorite, and a favorite never expires. */
 export function withFlags(meta: ItemMeta, flags: ClipFlags): ItemMeta {
   const next: ItemMeta = { ...meta };
   if (flags.pinned !== undefined) next.pinned = flags.pinned;
@@ -51,10 +54,8 @@ export function withFlags(meta: ItemMeta, flags: ClipFlags): ItemMeta {
   }
   if (flags.expiresAt === null) delete next.expiresAt;
   else if (flags.expiresAt !== undefined) next.expiresAt = flags.expiresAt;
-  if (next.snippet) {
-    next.favorite = true;
-    delete next.expiresAt;
-  }
+  if (next.snippet) next.favorite = true;
+  if (isFavorite(next)) delete next.expiresAt;
   return next;
 }
 
@@ -74,8 +75,13 @@ export function outOfTrash({ trashedAt, ...meta }: ItemMeta, now: number): ItemM
   return { ...meta, createdAt: trashedAt === undefined ? now : Math.max(now, trashedAt + 1) };
 }
 
-/** When the clip deletes itself for good: at the time set for it, or when its days in the trash are over. */
-export function deletesAt({ expiresAt, trashedAt }: ItemMeta): number | undefined {
+/**
+ * When the clip deletes itself for good: at the time set for it, or when its days in the trash are over. An older app
+ * can store a favorite with a time set; that time does not count.
+ */
+export function deletesAt(meta: ItemMeta): number | undefined {
+  const { trashedAt } = meta;
+  const expiresAt = isFavorite(meta) ? undefined : meta.expiresAt;
   if (trashedAt === undefined) return expiresAt;
   return Math.min(expiresAt ?? Infinity, trashedAt + TRASH_MS);
 }
@@ -87,7 +93,7 @@ export function matchesFilter(meta: ItemMeta, f: ListFilter, now: number): boole
   if (isExpired(meta, now) || isTrashed(meta) !== !!f.trashed) return false;
   if (f.kinds && !f.kinds.includes(meta.kind)) return false;
   if (f.pinned !== undefined && meta.pinned !== f.pinned) return false;
-  if (f.favorite !== undefined && (meta.favorite || meta.pinned) !== f.favorite) return false;
+  if (f.favorite !== undefined && isFavorite(meta) !== f.favorite) return false;
   if (f.snippet !== undefined && !!meta.snippet !== f.snippet) return false;
   if (f.devices && !f.devices.includes(meta.originDeviceId)) return false;
   if (f.notDevices?.includes(meta.originDeviceId)) return false;

@@ -2,6 +2,7 @@ import { fromB64, fromUtf8, openWithPassphrase, sealWithPassphrase, toB64, utf8 
 import { ClipKind } from '@clipply/shared-schemas';
 import { z } from 'zod';
 
+import { deletesAt } from './flags';
 import { MAX_CAPTURE_BYTES, type CaptureInput, type ClipLibrary } from './library';
 
 const Entry = z.object({
@@ -31,7 +32,7 @@ export async function exportBackup(library: ClipLibrary, passphrase: string): Pr
   let skipped = 0;
   for (const v of library.list()) {
     // Meant to disappear: a copy in a file would outlive it.
-    if (v.meta.expiresAt !== undefined) continue;
+    if (deletesAt(v.meta) !== undefined) continue;
     if (v.meta.size > MAX_CAPTURE_BYTES) {
       skipped++;
       continue;

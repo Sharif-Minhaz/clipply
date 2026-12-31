@@ -53,8 +53,9 @@ once, in the shared code, after checking its callers. Two failed fixes: stop and
 no test would catch? Then add one line under `## Learned` in `.agentforge/lessons.md`, by the rules there, before you answer, and tell
 me the line. Otherwise do not mention lessons.
 
-**My other projects.** Would that correction or trap hit them too, because a library, format, tool or platform behaves that way? Or did we
-measure a cheaper or better way to work with agents? A test here does not help them. Write the case described under `## Shared` in
+**My other projects.** Would it still help in a project with another language and other libraries? Only a principle, a decision about how to
+work, a better or cheaper way to work with agents, or a fault in this kit or what it runs on (Git, shell, sandbox, your own program) does.
+A trap of a library, file format, service or framework never does: it stays here. If yes, write the case described under `## Shared` in
 `.agentforge/lessons.md`, and end your answer with: "To share it, run `npx github:Sharif-Minhaz/agentforge share` in your own terminal."
 With `sync` instead of `share` I update this kit. Never run either yourself.
 

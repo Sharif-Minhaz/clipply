@@ -306,7 +306,7 @@ describe('two-device synchronization', () => {
     a.offline = b.offline = false;
     await syncBoth(a, b);
     await b.engine.sync();
-    expect(a.lib.get(id)?.meta).toMatchObject({ pinned: true, favorite: false });
+    expect(a.lib.get(id)?.meta).toMatchObject({ pinned: true, favorite: true });
     expect(await view(a)).toEqual(await view(b));
 
     a.offline = b.offline = true;

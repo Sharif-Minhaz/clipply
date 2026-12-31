@@ -7,7 +7,7 @@ import { CHUNK_BYTES, MAX_CONTENT_BYTES, MAX_FILE_BYTES, type ClipKind, type Enc
 
 import { chunkCount, type ChunkStore } from './chunks';
 import { classifyText, normalizeText, uuidv7 } from './content';
-import { intoTrash, isExpired, isTrashed, matchesFilter, outOfTrash, TEXT_KINDS, withFlags, type ClipFlags, type ListFilter } from './flags';
+import { intoTrash, isExpired, isFavorite, isTrashed, matchesFilter, outOfTrash, TEXT_KINDS, withFlags, type ClipFlags, type ListFilter } from './flags';
 import { htmlToText } from './html';
 import { groupSimilarTexts, type TextEntry } from './similar';
 
@@ -147,7 +147,7 @@ function laterOfTrash(mine: ItemMeta, theirs: ItemMeta): ItemMeta {
 
 /** Which of several alike clips to keep: a favorite, else the newest. */
 const bestFirst = (a: ClipView, b: ClipView): number =>
-  Number(b.meta.favorite || b.meta.pinned) - Number(a.meta.favorite || a.meta.pinned) || b.meta.createdAt - a.meta.createdAt;
+  Number(isFavorite(b.meta)) - Number(isFavorite(a.meta)) || b.meta.createdAt - a.meta.createdAt;
 
 interface Entry extends ClipView {
   searchText: string;
@@ -800,8 +800,8 @@ export class ClipLibrary {
    * Applies a page of pulled changes in one transaction, then indexes them and notifies listeners once.
    * Per item: a delete for good wins over a pending local edit. A pending local edit of a live item is left alone:
    * its push conflicts and `resolveConflict` merges. Equal content on two ids (copied on two devices)
-   * keeps the item with the lower seq — deterministic on every device. A clip in the trash is nobody's duplicate:
-   * the same content just copied on another device would vanish with it.
+   * keeps the item with the lower seq — deterministic on every device — as a favorite if either was one. A clip in
+   * the trash is nobody's duplicate: the same content just copied on another device would vanish with it.
    *
    * Batched because on Android every statement crosses the WebView bridge and every COMMIT syncs to
    * disk: a first sync of 1,200 items one transaction (and one UI refresh) at a time took minutes.
@@ -810,6 +810,7 @@ export class ClipLibrary {
     if (changes.length === 0) return [];
     const now = this.now();
     const ids = changes.map((c) => (c.deleted ? c.id : c.item.id));
+    const position = new Map(ids.map((id, i) => [id, i]));
     // Keyed content hashes up front (meta only), so duplicates are found with one query for the page.
     const pageHashes = new Set<string>();
     for (const c of changes) if (!c.deleted) pageHashes.add(this.contentHashOf(c.item));
@@ -859,6 +860,12 @@ export class ClipLibrary {
         touched.add(id);
       };
 
+      const keepStar = async (from: ItemRow, to: ItemRow): Promise<void> => {
+        if (!isFavorite(from) || isFavorite(to)) return;
+        await flush();
+        written.set(to.id, await this.star(db, to, now));
+      };
+
       const out: RemoteApplyResult[] = [];
       for (const [i, change] of changes.entries()) {
         const id = ids[i]!;
@@ -899,12 +906,20 @@ export class ClipLibrary {
         for (const [otherId, otherSeq] of twins.length > 0 && !this.rowTrashed(row) ? twins : []) {
           const other = written.get(otherId) ?? (await items.get(otherId));
           if (!other || this.rowTrashed(other)) continue;
+          // Changed again later in this page: judged on its turn. By its old seq, this device and one that only knows
+          // the new seq would each delete the other copy, and both would be gone.
+          const next = position.get(otherId) ?? -1;
+          if (otherSeq !== null && next > i && changes[next]!.rev > other.rev) continue;
+          const mine = written.get(id)!;
           if (otherSeq === null) {
             await remove(otherId);
+            await keepStar(other, mine);
           } else if (otherSeq > change.seq) {
             await remove(otherId, { enqueueDelete: true });
+            await keepStar(other, mine);
           } else {
             await remove(id, { enqueueDelete: true });
+            await keepStar(mine, other);
             lost = true;
             break;
           }
@@ -934,8 +949,8 @@ export class ClipLibrary {
 
   /**
    * Our push lost to a newer server version. Same content → keep the server version and re-apply our
-   * flags/title on top. Different content → keep the server version under this id and save our edit
-   * as a new item. A server tombstone wins outright. Nothing is silently dropped.
+   * flags/title on top; a favorite on either side stays one. Different content → keep the server version under this
+   * id and save our edit as a new item. A server tombstone wins outright. Nothing is silently dropped.
    *
    * Trash: the later of deleting and copying or restoring wins, and a clip deleted here takes another device's edit
    * along to the trash. Deleted for good here: done only if the server's version is due to go as well; otherwise
@@ -974,7 +989,7 @@ export class ClipLibrary {
       if (mine.meta.contentHash === theirs.meta.contentHash || isTrashed(mine.meta)) {
         const merged: ItemMeta = {
           ...withFlags(laterOfTrash(mine.meta, theirs.meta), {
-            pinned: mine.meta.pinned, favorite: mine.meta.favorite,
+            pinned: mine.meta.pinned || theirs.meta.pinned, favorite: mine.meta.favorite || theirs.meta.favorite,
             ...(mine.meta.title !== undefined ? { title: mine.meta.title } : {}),
             ...(mine.meta.expiresAt !== undefined ? { expiresAt: mine.meta.expiresAt } : {}),
             ...(mine.meta.snippet || theirs.meta.snippet ? { snippet: true } : {}),
@@ -987,6 +1002,7 @@ export class ClipLibrary {
       if (local.body) newId = await this.copyAsNew(db, local, mine.dek, mine.meta, now);
       await outbox.removeForItem(id);
       await items.put(remote);
+      if (isFavorite(mine.meta)) await this.star(db, remote, now);
       return 'forked' as const;
     });
     // As if just pulled, so the duplicate cleanup sees it too.
@@ -1081,14 +1097,14 @@ export class ClipLibrary {
       k.bytes += meta.size;
       out.count++;
       out.bytes += meta.size;
-      if (meta.pinned || meta.favorite) out.kept++;
+      if (isFavorite(meta)) out.kept++;
     }
     return out;
   }
 
   /** Moves every unpinned, non-favorite item (of `kinds`, if given) to the trash. Returns how many. */
   async clear(kinds?: readonly ClipKind[]): Promise<number> {
-    const ids = this.list(kinds ? { kinds } : {}).filter((v) => !v.meta.pinned && !v.meta.favorite).map((v) => v.id);
+    const ids = this.list(kinds ? { kinds } : {}).filter((v) => !isFavorite(v.meta)).map((v) => v.id);
     if (ids.length > 0) await this.trash(ids);
     return ids.length;
   }
@@ -1096,7 +1112,7 @@ export class ClipLibrary {
   /** Deletes unpinned, non-favorite items older than `maxAgeMs` for good; the trash keeps its own time. Returns how many were removed. */
   async applyRetention(maxAgeMs: number): Promise<number> {
     const ids = await itemRepo(this.deps.db).expiredIds(this.now() - maxAgeMs);
-    return ids.length > 0 ? this.removeWhere(ids, (meta) => !isTrashed(meta)) : 0;
+    return ids.length > 0 ? this.removeWhere(ids, (meta) => !isTrashed(meta) && !isFavorite(meta)) : 0;
   }
 
   /** Deletes the clips whose time, or whose time in the trash, is up, here and (synced) everywhere. Returns how many. */
@@ -1147,6 +1163,15 @@ export class ClipLibrary {
   private async save(db: SqlDb, row: ItemRow, now: number): Promise<void> {
     await itemRepo(db).put({ ...row, syncState: 'pending', updatedAt: now });
     await outboxRepo(db).enqueue(row.id, 'upsert', crypto.randomUUID(), now);
+  }
+
+  /** Makes a stored clip a favorite, as a change to sync; one this device cannot read stays as it is. */
+  private async star(db: SqlDb, row: ItemRow, now: number): Promise<ItemRow> {
+    if (!this.metaOf(row)) return row;
+    const { dek, meta } = this.openRow(row);
+    const starred = { ...row, meta: sealMeta(dek, row.id, withFlags(meta, { favorite: true })), favorite: true };
+    await this.save(db, starred, now);
+    return starred;
   }
 
   private async reindex(id: string): Promise<void> {

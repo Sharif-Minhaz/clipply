@@ -187,7 +187,7 @@ describe('ClipLibrary', () => {
   it('deletes a clip when its time is up, hides it from that moment, and leaves it out of backups', async () => {
     const id = await add('code 493 201');
     const kept = await add('kept');
-    await lib.setFlags(id, { expiresAt: 5_000, favorite: true });
+    await lib.setFlags(id, { expiresAt: 5_000 });
     const { count } = await exportBackup(lib, 'correct horse battery');
     expect(count).toBe(1);
     expect(await lib.removeExpired()).toBe(0);

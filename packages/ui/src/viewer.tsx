@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Check, Copy, Download, Ellipsis, ExternalLink, Maximize, Pencil, QrCode, RefreshCw, Save, Scan, ScanText, Trash, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ClipView } from '@clipply/sync-engine';
-import { withFlags } from '@clipply/sync-engine/flags';
+import { deletesAt, withFlags } from '@clipply/sync-engine/flags';
 
 import { useClipply } from './client';
 import { useClipMenu } from './clipMenu';
@@ -83,12 +83,13 @@ export function ItemViewer({ item, onClose, deviceName, action, onPick }: { item
     setTimeout(() => setCopied(false), 1200);
   };
 
+  const ends = deletesAt(meta);
   const details = [
     formatBytes(meta.size),
     meta.mime.split(';')[0],
     formatRelative(meta.createdAt, now) + (deviceName ? `, from ${deviceName}` : ''),
     ...(meta.snippet ? ['snippet'] : []),
-    ...(meta.expiresAt !== undefined ? [formatDeletesIn(meta.expiresAt, now).toLowerCase()] : []),
+    ...(ends !== undefined ? [formatDeletesIn(ends, now).toLowerCase()] : []),
     ...(meta.editedAt ? [`edited ${formatRelative(meta.editedAt, now)}`] : []),
   ];
   const actions = [

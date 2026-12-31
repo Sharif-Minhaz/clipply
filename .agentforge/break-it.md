@@ -10,6 +10,7 @@ For RISKY work after building, and when I ask for a review:
    - lists and pairs: none, one, one that is empty, different fields per item, there and back again gives the same
    - the same thing 20 times at the same moment, twice in a row, and to itself
    - the wrong user, the wrong method, an empty or broken file, a failure halfway
+   - a change to one part of something saved: make two, one after the other, then compare all of it. Nothing else may have changed
    - every way through the code, not only the main one: early returns, errors, the second caller
    Bad input must give a clear "no" (4xx), never a crash (500), and must change nothing.
    Write the attempts as tests and run them with `.agentforge/verify changed`. No live server is needed for that.

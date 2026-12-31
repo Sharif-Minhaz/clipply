@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ComponentType, type Keyboar
 import { ArrowUp, CalendarDays, Check, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Code, Copy, Download, Ellipsis, ExternalLink, Eye, EyeOff, File, Maximize2, Image, Link, ListOrdered, MonitorSmartphone, Pilcrow, ScanText, Search, SearchX, Square, Star, StarOff, Timer, Trash, Type, X, type LucideProps } from 'lucide-react';
 import { REPO_URL, type ClipKind } from '@clipply/shared-schemas';
 import type { ClipView, ListFilter } from '@clipply/sync-engine';
-import { TEXT_KINDS } from '@clipply/sync-engine/flags';
+import { deletesAt, isFavorite, TEXT_KINDS } from '@clipply/sync-engine/flags';
 import { htmlToText } from '@clipply/sync-engine/html';
 
 import { useClipply } from './client';
@@ -18,9 +18,6 @@ export const KIND_LABEL: Record<ClipKind, string> = {
 };
 
 export const MEDIA_KINDS: readonly ClipKind[] = ['image', 'file'];
-
-/** Pinning is retired; items pinned by older versions show and behave as favorites. */
-export const isFavorite = (meta: ClipView['meta']): boolean => meta.favorite || meta.pinned;
 
 /** Unfavoriting also clears a legacy pin, or the item would stay a favorite. */
 const favoriteFlags = (on: boolean): { favorite: boolean; pinned?: false } => (on ? { favorite: true } : { favorite: false, pinned: false });
@@ -170,6 +167,7 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSel
   const [copied, setCopied] = useState(false);
   const isFile = meta.kind === 'file';
   const fav = isFavorite(meta);
+  const ends = deletesAt(meta);
   // Shown optimistically while the add is still being stored; nothing to act on yet.
   const pending = isPendingId(item.id);
   // A link: Ctrl+click opens it; holding (phones) or right-clicking opens the menu, which starts with open and copy.
@@ -270,8 +268,8 @@ export function ClipCard({ item, now, deviceName, onOpen, selected, order, onSel
         ) : (
           <span className="truncate tabular-nums">
             {deviceName && <span title={`Copied on ${deviceName}`}>{deviceName} · </span>}
-            {meta.expiresAt !== undefined
-              ? <><Timer aria-hidden className="mr-1 inline size-3.5 align-[-0.15em]" />{formatDeletesIn(meta.expiresAt, now)}</>
+            {ends !== undefined
+              ? <><Timer aria-hidden className="mr-1 inline size-3.5 align-[-0.15em]" />{formatDeletesIn(ends, now)}</>
               : <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time>}
           </span>
         )}
@@ -674,6 +672,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect, c
   const thumb = useThumbUrl(item.id, !isFile && item.hasThumb);
   const { blurred, eye } = useCensor(!!censor && !!thumb);
   const fav = isFavorite(meta);
+  const ends = deletesAt(meta);
   const name = isFile ? meta.file?.name ?? 'File' : meta.title ?? 'Image';
   const KindIcon = KIND_ICON[meta.kind];
   const pending = isPendingId(item.id);
@@ -726,7 +725,7 @@ export function MediaTile({ item, now, deviceName, onOpen, selected, onSelect, c
             ) : copied ? (
               <span role="status" className="font-medium text-accent">Copied</span>
             ) : (
-              meta.expiresAt !== undefined ? formatDeletesIn(meta.expiresAt, now) : <>{formatBytes(meta.size)} · <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time></>
+              ends !== undefined ? formatDeletesIn(ends, now) : <>{formatBytes(meta.size)} · <time dateTime={new Date(meta.createdAt).toISOString()}>{formatRelative(meta.createdAt, now)}</time></>
             )}
           </p>
           {/* Always takes its line, so every tile in the gallery is the same height. */}
